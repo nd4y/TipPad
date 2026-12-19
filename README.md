@@ -2,15 +2,16 @@
 
 [Русский](README.ru.md) · [Controls and safety](docs/en/guide.md) · [Development](docs/en/development-standard.md)
 
-TipPad is a Violentmonkey userscript for one-handed control of Chaturbate tips. Use the D-pad with your left hand or the face buttons with your right. Practice offline, then set a separate confirmation threshold and four sequences for each room.
+TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation controller. Use the D-pad on the left or the face buttons on the right. Practice offline, then set a confirmation threshold and four sequences for each room in Violentmonkey.
 
 ![Series and totals in the Russian practice interface](docs/images/series.png)
 
 ## Try it without spending
 
 1. Save [demo.html](demo.html) and [TipPad.user.js](TipPad.user.js) in the same folder. Open the HTML file in a desktop browser. The demo has no payment controls.
-2. Connect one standard-mapped controller. Focus the page, press a button, release it and wait a moment. Tap Down or A to preview 2 tokens.
-3. Hold either stick down for 0.8 seconds, release it and tap Down or A. The first sequence simulates three tips of 2. Use LB or RB to pause or resume. Press another button to stop.
+2. Connect one controller. Focus the page, press a button and release it. Check the labels in **Авто** (Auto). Select **Xbox** or **PlayStation** if needed.
+3. In **ТЕСТ** (Practice), tap ↓, A or × to preview 2 tokens. Try each hand separately.
+4. Click and hold either stick (LS/RS or L3/R3) for 0.8 seconds. Release it and tap ↓, A or ×. The first sequence simulates three tips of 2. Tap LB/RB or L1/R1 to pause or resume. Another button stops the sequence.
 
 ## Install and configure
 
@@ -20,7 +21,9 @@ Import the userscript into [Violentmonkey](https://violentmonkey.github.io/), th
 
 ## Project status
 
-Experimental source version 1.1.1. No packaged release or site compatibility guarantee. Targets desktop Chromium browsers with Violentmonkey, the standard Gamepad API and the site's split chat layout. Offline tests use a simulated controller and a local form. A changed site layout can prevent sending.
+Experimental source version 1.2.0 targets desktop Chromium browsers with Violentmonkey and the site's split chat layout. A changed layout can prevent sending. There is no packaged release.
+
+Target controllers include Xbox (including Elite Series 2), DualShock 4, DualSense and DualSense Edge. The browser must report `mapping="standard"`. Offline tests use a simulated controller and form. Physical devices remain unverified. See the [button map](docs/en/guide.md) before using a new controller.
 
 Profiles stay in userscript storage. TipPad uses the site's own form and does not ask for credentials. To report a problem, open a GitHub issue with synthetic values and the browser and script versions. Keep personal room names, balances and session data out of reports.
 

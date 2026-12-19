@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const src = fs.readFileSync(path.join(__dirname, "TipPad.user.js"), "utf8");
 const core = vm.runInNewContext(
   src.slice(0, src.indexOf("const demo =")) +
-    "return {controller,original,valid,plan,examples,patternsFor}; })();",
+    "return {controller,original,valid,plan,examples,patternsFor,preference,chooseLayout}; })();",
 );
 const amounts = [2, 5, 20, 25, 3, 6, 9, 12, 10, 30, 40, 60];
 assert.deepEqual(
@@ -64,13 +64,39 @@ for (const change of [
   { name: " " },
 ])
   assert.throws(() => core.plan({ ...repeating, ...change }));
-function sim(limit = 15, plans = null) {
+const xboxId =
+  "Xbox Elite Wireless Controller Series 2 (STANDARD GAMEPAD Vendor: 045e Product: 0b00)";
+const psId = "Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)";
+for (const [id, type] of [
+  [xboxId, "xbox"],
+  ["XInput STANDARD GAMEPAD", "xbox"],
+  ["045e-028e-Controller", "xbox"],
+  [psId, "ps"],
+  ["054c-09cc-Wireless Controller", "ps"],
+  ["DualShock 4", "ps"],
+  ["DualSense Edge Wireless Controller", "ps"],
+  ["PlayStation 5", "ps"],
+  ["PS4 Controller", "ps"],
+  ["Wireless Controller", "both"],
+  ["", "both"],
+  ["Unidentified", "both"],
+])
+  assert.equal(core.chooseLayout("auto", id).type, type);
+assert.equal(core.preference("unknown"), "auto");
+assert.equal(core.chooseLayout("ps", xboxId).type, "ps");
+assert.equal(core.chooseLayout("xbox", psId).type, "xbox");
+assert.deepEqual([...core.chooseLayout("auto", psId).keys], ["↓ ×", "→ ○", "← □", "↑ △"]);
+assert.deepEqual([...core.chooseLayout("auto", xboxId).keys], ["↓ A", "→ B", "← X", "↑ Y"]);
+function sim(limit = 15, plans = null, layout = core.chooseLayout("auto", xboxId)) {
   let time = 0;
-  const tips = [];
+  const tips = [],
+    messages = [];
   const pad = core.controller(
     { limit, slots: core.original, plans },
     (t) => tips.push(t.amount),
-    () => {},
+    (m) => messages.push(m),
+    undefined,
+    () => layout,
   );
   function tick(ms, ...ids) {
     for (let dt = 0; dt < ms; dt += 20) {
@@ -88,6 +114,7 @@ function sim(limit = 15, plans = null) {
   return {
     tick,
     tips,
+    messages,
     pad,
     jump: () => {
       time += 500;
@@ -95,31 +122,38 @@ function sim(limit = 15, plans = null) {
   };
 }
 let count = 0;
-for (const [buttons, bumper] of [
-  [[13, 15, 14, 12], 4],
-  [[0, 1, 2, 3], 5],
-]) {
-  for (let i = 0; i < 12; i++) {
-    for (const limit of [0, 15, amounts[i], amounts[i] - 1]) {
-      const { tick, tips } = sim(limit);
-      const mod = i >= 8 ? [bumper + 2] : i >= 4 ? [bumper] : [];
-      tick(80, ...mod);
-      tick(140, ...mod, buttons[i % 4]);
-      tick(80, ...mod);
-      tick(280);
-      if (amounts[i] > limit) {
-        assert.deepEqual(tips, []);
-        tick(140, bumper);
-        tick(120);
-        tick(980, bumper);
-        assert.deepEqual(tips, []);
-        tick(1500, bumper);
+for (const layout of [
+  core.chooseLayout("auto", xboxId),
+  core.chooseLayout("auto", psId),
+  core.chooseLayout("auto", ""),
+])
+  for (const [buttons, bumper] of [
+    [[13, 15, 14, 12], 4],
+    [[0, 1, 2, 3], 5],
+  ]) {
+    for (let i = 0; i < 12; i++) {
+      for (const limit of [0, 15, amounts[i], amounts[i] - 1]) {
+        const { tick, tips, messages } = sim(limit, null, layout);
+        const mod = i >= 8 ? [bumper + 2] : i >= 4 ? [bumper] : [];
+        tick(80, ...mod);
+        tick(140, ...mod, buttons[i % 4]);
+        tick(80, ...mod);
+        tick(280);
+        if (amounts[i] > limit) {
+          assert.deepEqual(tips, []);
+          assert(messages.at(-1).includes(layout.banks[1]));
+          tick(140, bumper);
+          tick(120);
+          assert(messages.at(-1).includes(layout.buttons[bumper]));
+          tick(980, bumper);
+          assert.deepEqual(tips, []);
+          tick(1500, bumper);
+        }
+        assert.deepEqual(tips, [amounts[i]]);
+        count++;
       }
-      assert.deepEqual(tips, [amounts[i]]);
-      count++;
     }
   }
-}
 for (const action of [
   (t) => t(5000, 4),
   (t) => {
@@ -233,8 +267,13 @@ async function browserTest() {
         return orig.call(this, { mode: "open" });
       };
       window.sent = [];
-      window.GM_getValue = (k, d) => (window.saved ? structuredClone(window.saved) : d);
-      window.GM_setValue = (k, v) => (window.saved = structuredClone(v));
+      window.GM_getValue = (k, d) =>
+        structuredClone((k === "roomProfiles.v1" ? window.saved : window.labels) ?? d);
+      window.GM_setValue = (k, v) => {
+        if (k === "roomProfiles.v1") window.saved = structuredClone(v);
+        else if (k === "buttonLayout.v1") window.labels = v;
+        else throw Error("Unknown storage key");
+      };
       // The test page serves only the inline fixture.
       window.confirm = () => true;
       const form = document.querySelector("form");
@@ -250,13 +289,16 @@ async function browserTest() {
       };
       window.down = [];
       window.pads = 1;
+      window.padId = "Xbox Elite Wireless Controller Series 2";
+      window.mapping = "standard";
+      window.buttonCount = 17;
       navigator.getGamepads = () =>
         Array.from({ length: window.pads }, () => ({
           index: 0,
-          id: "Mock",
+          id: window.padId,
           connected: true,
-          mapping: "standard",
-          buttons: Array.from({ length: 17 }, (_, i) => ({
+          mapping: window.mapping,
+          buttons: Array.from({ length: window.buttonCount }, (_, i) => ({
             pressed: down.includes(i),
             value: +down.includes(i),
           })),
@@ -307,6 +349,7 @@ async function browserTest() {
     assert.deepEqual(await sent(), []);
     assert.equal(await page.locator("#grid span").count(), 12);
     await shot("panel");
+    await layoutBrowser({ page, key, tap, arm, sent, status, shot });
     await page.click("#settings");
     assert.equal(await page.locator(".entry").count(), 12);
     await shot("editor");
@@ -420,6 +463,12 @@ async function browserTest() {
     assert.match(await page.innerText("#summary"), /Все суммы/);
     await tap();
     assert.match(await status(), /23 ток/);
+    await page.evaluate(() => {
+      window.padId = "DualSense Edge";
+      window.buttonCount = 18;
+    });
+    await key([], 260);
+    assert.match(await page.innerText("#device"), /PlayStation/);
     await patternBrowser({ page, key, tap, arm, shot, sent, status });
     await page.addInitScript(() => {
       const orig = Element.prototype.attachShadow;
@@ -436,13 +485,96 @@ async function browserTest() {
     assert.equal(await page.locator("#arm").isVisible(), false);
     assert.equal(await page.locator("#probe").isVisible(), false);
     assert.equal(await page.locator("#grid span").count(), 12);
+    await page.click('[data-layout="ps"]');
     await page.click("#seriesTab");
     assert.equal(await page.locator(".card").count(), 4);
+    assert.equal(await page.innerText(".card b"), "↓ ×");
+    assert.equal(await page.locator("#arm").isVisible(), false);
     assert.deepEqual(errors, []);
     console.log("Offline browser checks passed:", browser.version());
   } finally {
     await browser.close();
   }
+}
+
+async function layoutBrowser({ page, key, tap, arm, sent, status, shot }) {
+  const labels = () => page.locator("#grid b").allTextContents();
+  const set = async (info) => {
+    await page.evaluate((changes) => Object.assign(window, changes), info);
+    await key([], 250);
+  };
+  const choose = async (button) => {
+    await page.click('[data-layout="' + button + '"]');
+    assert.equal(await page.evaluate(() => window.labels), button);
+    await key([], 250);
+  };
+  assert.equal((await labels())[1], "↓ A");
+  await page.click("#settings");
+  const field = page.locator(".entry input[type=number]").first();
+  await field.fill("91");
+  await set({ padId: psId, buttonCount: 18 });
+  assert.equal(await field.inputValue(), "91");
+  assert.match(await field.getAttribute("aria-label"), /↓ ×/);
+  assert.match(await page.innerText("#entries"), /L2 или R2/);
+  await page.click("#back");
+  await key([], 300);
+  assert.equal((await labels())[1], "↓ ×");
+  assert.match(await page.innerText("#switchHelp"), /L3 или R3/);
+  await shot("ps");
+  await key([7]);
+  await key([7, 0]);
+  assert.match(await page.innerText("#device"), /R2/);
+  await key([], 280);
+  assert.match(await status(), /10 ток/);
+  await key([4]);
+  await key([4, 13]);
+  await key([], 280);
+  assert.match(await status(), /3 ток/);
+  await tap(17);
+  assert.match(await status(), /Отменено/);
+  await arm();
+  await tap(2);
+  assert.match(await status(), /L1 или R1/);
+  await key([5]);
+  await key([]);
+  assert.match(await status(), /R1/);
+  await choose("xbox");
+  assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  assert.equal((await labels())[1], "↓ A");
+  assert.equal(await page.evaluate(() => saved[1][1].slots[0][0]), 2);
+  await set({ padId: "Wireless Controller" });
+  await choose("auto");
+  assert.equal((await labels())[1], "↓ A/×");
+  await page.setViewportSize({ width: 320, height: 630 });
+  assert(await page.locator("main").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.setViewportSize({ width: 1050, height: 820 });
+  await choose("ps");
+  assert.equal((await labels())[1], "↓ ×");
+  await arm();
+  await set({ mapping: "" });
+  assert(await page.isDisabled("#arm"));
+  assert.match(await page.innerText("#device"), /Нет стандартной/);
+  await set({ mapping: "standard", buttonCount: 15 });
+  assert(await page.isDisabled("#arm"));
+  await set({ buttonCount: 18, pads: 2 });
+  assert(await page.isDisabled("#arm"));
+  await set({ pads: 1, padId: psId });
+  await choose("auto");
+  await arm();
+  await key([0]);
+  await set({ padId: xboxId });
+  assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  await arm();
+  await page.evaluate(() => window.dispatchEvent(new Event("gamepaddisconnected")));
+  await key([], 300);
+  assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  assert.deepEqual(await sent(), []);
+  await arm();
+  await tap(2);
+  assert.match(await status(), /LB или RB/);
+  await page.keyboard.press("Escape");
+  await key([], 250);
+  console.log("Xbox, PlayStation, unknown labels, drafts, switch and unsupported mapping passed");
 }
 
 async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
@@ -482,7 +614,9 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await key([], 300);
   assert.equal(await page.getAttribute("#seriesTab", "aria-pressed"), "true");
   await shot("series");
+  assert.equal(await page.innerText(".card b"), "↓ ×");
   await page.locator(".card").nth(1).click();
+  assert.match(await page.innerText("#patternKey"), /→ ○/);
   await shot("staircase");
   assert.match(await page.innerText("#cost"), /17 ток. · с подтверждением/);
   await page.click("#discard");
@@ -525,6 +659,7 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await key([], 300);
   await tap(13);
   await page.click("#freeze");
+  assert.match(await page.innerText("#pauseHelp"), /L1 или R1/);
   await key([], 1200);
   assert.match(await status(), /Пауза/);
   await shot("paused");
@@ -632,8 +767,16 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   assert.equal(await page.innerText("#mode"), "ТЕСТ");
   await page.evaluate(() => {
     document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "sample_room";
-    setBalance("unknown");
+    setBalance(500);
   });
+  await arm();
+  await tap();
+  await page.click('[data-layout="xbox"]');
+  await key([], 1300);
+  assert.equal((await sent()).length, previous + 2, "no extra step after layout change");
+  assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  assert.equal(await page.innerText(".card b"), "↓ A");
+  await page.evaluate(() => setBalance("unknown"));
   await page.click("#arm");
   assert.match(await status(), /Баланс не определён/);
   assert.equal(await page.innerText("#mode"), "ТЕСТ");

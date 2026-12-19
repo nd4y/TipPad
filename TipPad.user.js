@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         TipPad - Xbox для Chaturbate
+// @name:ru      TipPad - Xbox и PlayStation для Chaturbate
+// @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.1.1
+// @version      1.2.0
 // @description  Одиночные чаевые и настраиваемые серии для любой руки. При запуске включён тест.
 // @match        https://chaturbate.com/*
 // @match        https://*.chaturbate.com/*
@@ -14,8 +16,39 @@
 
 (() => {
   "use strict";
-  const keys = ["↓ A", "→ B", "← X", "↑ Y"];
-  const banks = ["Без модификатора", "LB или RB", "LT или RT"];
+  // The unlocalized @name and @namespace preserve the installed 1.x script identity.
+  // Browser standard mapping defines the positions. Controller IDs only affect labels.
+  function family(id = "") {
+    if (/dual\s*(?:sense|shock)|play\s*station|\bps[45]\b|\b054c\b|vid_054c/i.test(id)) return "ps";
+    if (/x[ -]?box|xinput|\b045e\b|vid_045e/i.test(id)) return "xbox";
+    return "both";
+  }
+  const xbox = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "LS", "RS"];
+  const ps = ["×", "○", "□", "△", "L1", "R1", "L2", "R2", "Share/Create", "Options", "L3", "R3"];
+  function makeLayout(type) {
+    const buttons = (
+      type === "xbox" ? xbox : type === "ps" ? ps : xbox.map((key, i) => key + "/" + ps[i])
+    ).concat(["↑", "↓", "←", "→"]);
+    const pair = (i) => buttons[i] + " или " + buttons[i + 1];
+    return {
+      type,
+      title: type === "xbox" ? "Xbox" : type === "ps" ? "PlayStation" : "Xbox / PS",
+      buttons,
+      keys: ["↓", "→", "←", "↑"].map((arrow, i) => arrow + " " + buttons[i]),
+      faces: buttons.slice(0, 4).join(" · "),
+      banks: ["Без модификатора", pair(4), pair(6)],
+      sticks: pair(10),
+      rows:
+        type === "both"
+          ? ["Обычно", "LB/RB · L1/R1", "LT/RT · L2/R2"]
+          : ["Обычно", buttons.slice(4, 6).join(" / "), buttons.slice(6, 8).join(" / ")],
+    };
+  }
+  const layouts = { xbox: makeLayout("xbox"), ps: makeLayout("ps"), both: makeLayout("both") };
+  function preference(raw) {
+    return raw === "xbox" || raw === "ps" ? raw : "auto";
+  }
+  const chooseLayout = (choice, id) => layouts[choice === "auto" ? family(id) : choice];
   const original = [2, 5, 20, 25, 3, 6, 9, 12, 10, 30, 40, 60].map((amount) => [
     amount,
     "Пример " + amount,
@@ -94,7 +127,7 @@
     );
 
   // Only a clean press and release selects a slot. A held control cannot re-arm.
-  function controller(profile, onTip, show, switchMode) {
+  function controller(profile, onTip, show, switchMode, getLayout = () => layouts.both) {
     const left = [13, 15, 14, 12],
       right = [0, 1, 2, 3];
     const other = [4, 5, 6, 7];
@@ -164,7 +197,7 @@
         const mod = modifier !== undefined;
         if (mod && !down.includes(modifier)) return reset("Готово к выбору");
         if (mod && n === 1) {
-          show(modifier < 6 ? "Группа LB / RB" : "Группа LT / RT");
+          show("Группа " + getLayout().banks[modifier < 6 ? 1 : 2]);
           return;
         }
         if (n !== (mod ? 2 : 1) || (modifier >= 6 && buttons[modifier].value < 0.8))
@@ -202,20 +235,22 @@
       }
       const prompt = (msg) =>
         show(describe(pending) + " · " + msg, Math.ceil((deadline - now) / 1000));
+      const instruction = () =>
+        prompt("Коротко " + getLayout().banks[1] + ", затем держите ту же кнопку 1 с");
       if (phase === "clear") {
         if (n) return cancel();
         if (now - since < 180) return prompt("Отпустите кнопки");
         phase = "tap";
-        return prompt("Коротко LB или RB, затем держите ту же кнопку 1 с");
+        return instruction();
       }
       if (phase === "tap") {
-        if (!n) return prompt("Коротко LB или RB, затем держите ту же кнопку 1 с");
+        if (!n) return instruction();
         if (n !== 1 || (k !== 4 && k !== 5)) return cancel();
         button = k;
         since = now;
         phase = "tapped";
       }
-      const name = button === 4 ? "LB" : "RB";
+      const name = getLayout().buttons[button];
       if (n && (n !== 1 || k !== button)) return cancel();
       const elapsed = now - since;
       if (phase === "tapped") {
@@ -406,6 +441,15 @@
         #arm,#save{background:#633aa5;border-color:#946ad7}
         .live #arm{font-weight:800}
         #device{display:block;margin-top:8px}
+        #layouts{display:flex;gap:3px;padding:3px;margin-top:10px;border-radius:10px;background:#101018}
+        #layouts button{flex:auto;font-size:13px;padding:6px 4px;color:#d8d5e6;background:transparent;border-color:transparent}
+        #layouts button[aria-pressed=true]{color:#a2f5df;background:#14352f;border-color:#447c70}
+        #layouts button:hover{border-color:#a2f5df}
+        .compact #layouts{display:none}
+        .dual #grid{grid-template-columns:1.7fr repeat(4,1fr)}
+        .dual #grid b{font-size:12px}
+        .dual .entry{grid-template-columns:51px 72px 1fr}
+        .dual .card{grid-template-columns:54px 1fr auto}
         .row>*{flex:1}
         .entry{display:grid;grid-template-columns:38px 78px 1fr;gap:6px;align-items:center;margin:4px 0}
         .entry input{width:100%;font-size:13px;padding:6px}
@@ -445,7 +489,7 @@
         #store{background:#633aa5;border-color:#946ad7}
         #halt{color:#ffe6dc;background:#782c20;border-color:#e58461}
         #progress{width:100%;height:8px;accent-color:#ae85ff}
-        .running #panel>:not(#status,#run){display:none}
+        .running #panel>:not(#status,#run,#layouts){display:none}
         .compact #seriesHelp,.compact #patterns,.compact #singleHelp{display:none}
         .compact #tabs button{font-size:12px;padding:4px 6px}
         #collapse{font-size:16px;padding:4px 9px}
@@ -457,6 +501,11 @@
           <button id="compact" aria-label="Переключить компактный вид">Мини</button>
           <button id="collapse" title="Выключить и свернуть" aria-label="Свернуть или развернуть">−</button></header>
         <section id="panel">
+          <div id="layouts" role="group" aria-label="Обозначения кнопок">
+            <button data-layout="auto">Авто</button>
+            <button data-layout="xbox">Xbox</button>
+            <button data-layout="ps">PlayStation</button>
+          </div>
           <small id="device"></small>
           <div id="tabs" class="row" hidden>
             <button id="singleTab" aria-pressed="true">Одиночные</button>
@@ -467,14 +516,14 @@
             <progress id="progress" aria-label="Выполнено шагов" max="1" value="0"></progress>
             <p id="remaining"></p>
             <div class="actions"><button id="freeze">Пауза</button><button id="halt">Стоп</button></div>
-            <p>LB или RB - пауза и продолжение. Любая другая кнопка или Esc - стоп.</p>
+            <p id="pauseHelp"></p>
           </div>
           <div id="patterns" hidden></div>
-          <p id="seriesHelp" hidden>Нажмите строку для настройки. Запуск с геймпада по стрелке или букве. Порог действует на сумму всей серии.</p>
+          <p id="seriesHelp" hidden>Нажмите строку для настройки. Для запуска нажмите стрелку или соответствующую правую кнопку. Порог действует на сумму всей серии.</p>
           <div id="grid"></div>
           <p id="summary"></p>
-          <p id="singleHelp">Слева используйте крестовину, справа - A/B/X/Y. Для второй и третьей строк сначала зажмите верхнюю кнопку или полностью выжмите курок на той же стороне.</p>
-          <p id="switchHelp">Удерживайте LS или RS 0,8 с для смены режима.</p>
+          <p id="singleHelp"></p>
+          <p id="switchHelp"></p>
           <div class="actions" id="options"><button id="settings">Профили</button><button id="probe">Проверка формы</button></div>
           <div class="actions"><button id="arm">Включить отправку</button></div>
           <p id="safety">В тесте списаний нет. Esc отменяет выбор. Смена вкладки выключает отправку.</p>
@@ -500,7 +549,7 @@
           <div class="row"><select id="list" aria-label="Профиль комнаты"></select><button id="copy">Создать копию</button></div>
           <p><label>Имя комнаты<input id="name" maxlength="50" autocomplete="off"></label></p>
           <label>Без подтверждения до <input type="number" min="0" max="999999" id="limit"> ток. включительно</label>
-          <p>0 в пороге - подтверждать всё. 0 в сумме отключает кнопку. В каждой строке слева крестовина, справа кнопка Xbox.</p>
+          <p>0 в пороге - подтверждать всё. 0 в сумме отключает кнопку. Слева указана стрелка крестовины, справа - кнопка на лицевой панели.</p>
           <div id="entries"></div>
           <footer><div id="error" role="alert"></div>
           <div class="actions"><button id="back">Назад</button><button id="remove">Удалить</button><button id="save">Сохранить</button></div></footer>
@@ -509,6 +558,10 @@
     const $ = (id) => root.getElementById(id);
     const main = root.querySelector("main");
     const storage = "roomProfiles.v1";
+    const layoutKey = "buttonLayout.v1";
+    let choice = preference(GM_getValue(layoutKey, "auto"));
+    let layout = chooseLayout(choice);
+    const controls = [...$("layouts").querySelectorAll("button")];
     const load = () => {
       const stored = GM_getValue(storage, null);
       if (stored === null) return new Map([[starter, { limit: 15, slots: original }]]);
@@ -563,6 +616,66 @@
       $("arm").textContent = "Включить отправку";
       if (message) status(message);
     }
+    function labelEditor() {
+      $("entries")
+        .querySelectorAll("h4")
+        .forEach((el, i) => (el.textContent = layout.banks[i]));
+      $("entries")
+        .querySelectorAll(".entry")
+        .forEach((row, i) => {
+          row.firstChild.textContent = layout.keys[i % 4];
+          const [num, desc] = row.querySelectorAll("input");
+          num.ariaLabel = layout.banks[Math.floor(i / 4)] + " " + layout.keys[i % 4] + ", токены";
+          desc.ariaLabel = "Название для " + num.ariaLabel;
+        });
+    }
+    function labelGrid() {
+      const labels = ["", ...layout.keys, ...layout.rows];
+      $("grid")
+        .querySelectorAll("b")
+        .forEach((node, i) => (node.textContent = labels[i]));
+    }
+    function refreshLabels() {
+      main.classList.toggle("dual", layout.type === "both");
+      for (const button of controls) {
+        button.setAttribute("aria-pressed", String(choice === button.dataset.layout));
+      }
+      $("singleHelp").textContent =
+        "Слева используйте крестовину, справа - " +
+        layout.faces +
+        ". Для следующих строк сначала зажмите верхнюю кнопку или полностью выжмите курок на той же стороне.";
+      $("switchHelp").textContent = "Удерживайте " + layout.sticks + " 0,8 с для смены режима.";
+      $("pauseHelp").textContent =
+        layout.banks[1] + " - пауза и продолжение. Любая другая кнопка или Esc - стоп.";
+      labelGrid();
+      labelEditor();
+      $("patterns")
+        .querySelectorAll(".card b")
+        .forEach((el, i) => (el.textContent = layout.keys[i]));
+      $("patternKey").textContent = layout.keys[editingSlot] + " · " + name;
+    }
+    for (const button of controls) {
+      // Abort before pointer release, even during form preparation. Keyboard clicks also disarm.
+      const disarm = () => {
+        if (!stoppedRun || live || active) stop("Тест · отпустите кнопки геймпада");
+        else machine?.reset();
+      };
+      button.addEventListener("pointerdown", (e) => {
+        if (e.isTrusted) disarm();
+      });
+      button.addEventListener("click", (e) => {
+        if (!e.isTrusted || disposed || room() !== name) return;
+        disarm();
+        choice = preference(button.dataset.layout);
+        layout = chooseLayout(choice, readPad()?.id);
+        refreshLabels();
+        try {
+          GM_setValue(layoutKey, choice);
+        } catch {
+          if (!stoppedRun) status("Обозначения выбраны только для этой вкладки");
+        }
+      });
+    }
     function selectMode(next) {
       if (!profile || busy || active) return;
       series = next;
@@ -572,13 +685,19 @@
       $("patterns").hidden = $("seriesHelp").hidden = !series;
       $("grid").hidden = $("singleHelp").hidden = series;
       const plans = series ? patternsFor(profile, name).map((item) => item && plan(item)) : null;
-      machine = controller({ ...profile, plans }, submit, status, () => selectMode(!series));
+      machine = controller(
+        { ...profile, plans },
+        submit,
+        status,
+        () => selectMode(!series),
+        () => layout,
+      );
       $("patterns").replaceChildren();
       plans?.forEach((tip, i) => {
         const card = document.createElement("button");
         card.className = "card";
         card.innerHTML = "<b></b><span></span><i></i>";
-        card.firstChild.textContent = keys[i];
+        card.firstChild.textContent = layout.keys[i];
         const title = card.children[1];
         title.textContent = tip ? tip.label : "Настроить серию";
         if (tip) {
@@ -643,15 +762,16 @@
         $("grid").append(node);
         return node;
       };
-      ["", ...keys].forEach((text) => cell("b", text));
+      ["", ...layout.keys].forEach(() => cell("b", ""));
       profile.slots.forEach(([amount, label, seconds], i) => {
-        if (!(i % 4)) cell("b", ["Обычно", "LB / RB", "LT / RT"][i / 4]);
+        if (!(i % 4)) cell("b", "");
         cell(
           "span",
           amount || "–",
           !amount ? "off" : amount > profile.limit ? "ask" : "free",
         ).title = label + (seconds ? " · " + seconds + " с" : "");
       });
+      labelGrid();
       $("summary").textContent = profile.limit
         ? "До " +
           profile.limit +
@@ -672,21 +792,20 @@
       p.slots.forEach(([amount, label, seconds], i) => {
         if (i % 4 === 0) {
           const title = document.createElement("h4");
-          title.textContent = banks[i / 4];
+          title.textContent = layout.banks[i / 4];
           $("entries").append(title);
         }
         const row = document.createElement("div");
         row.className = "entry";
         row.innerHTML = '<b></b><input type="number" min="0" max="999999"><input maxlength="40">';
-        row.firstChild.textContent = keys[i % 4];
         const [num, desc] = row.querySelectorAll("input");
         num.value = amount;
         desc.value = label;
-        num.ariaLabel = banks[Math.floor(i / 4)] + " " + keys[i % 4] + ", токены";
-        desc.ariaLabel = "Название для " + num.ariaLabel;
+        // Assign the accessible names together with the visible labels below.
         desc.title = seconds ? "Интервал " + seconds + " с" : "";
         $("entries").append(row);
       });
+      labelEditor();
       main.scrollTop = 0;
       $("entries").scrollTop = 0;
     }
@@ -721,7 +840,7 @@
       $("compact").textContent = "Мини";
       $("panel").hidden = $("compact").hidden = $("collapse").hidden = true;
       $("designer").hidden = false;
-      $("patternKey").textContent = keys[i] + " · " + name;
+      $("patternKey").textContent = layout.keys[i] + " · " + name;
       $("patternName").value = item?.name ?? "Серия " + (i + 1);
       $("steps").value = item?.line ?? "";
       $("spacing").value = item?.seconds ?? 1;
@@ -836,10 +955,19 @@
       stop("Тест · управление сброшено");
       $("collapse").textContent = main.classList.toggle("mini") ? "+" : "−";
     });
+    let padIssue = "";
     function readPad() {
       const pads = [...navigator.getGamepads()].filter((p) => p?.connected);
-      if (pads.length !== 1 || pads[0].mapping !== "standard" || pads[0].buttons.length < 16)
+      if (pads.length !== 1) {
+        padIssue = pads.length
+          ? "Оставьте подключённым один геймпад"
+          : "Подключите геймпад и нажмите любую кнопку";
         return null;
+      }
+      if (pads[0].mapping !== "standard" || pads[0].buttons.length < 16) {
+        padIssue = "Нет стандартной раскладки Gamepad API · отправка отключена";
+        return null;
+      }
       return pads[0];
     }
     const identity = (pad) => pad && JSON.stringify([pad.index, pad.id, pad.buttons.length]);
@@ -1117,7 +1245,7 @@
       if (e.key === "Escape") abort();
     };
     const disconnect = () => {
-      padKey = null;
+      padKey = undefined;
       abort();
     };
     const blur = (e) => {
@@ -1148,37 +1276,22 @@
           if (padKey || live) abort();
           else machine?.reset();
           padKey = current;
+          const next = chooseLayout(choice, pad?.id);
+          if (next !== layout) {
+            layout = next;
+            refreshLabels();
+          }
         }
         if ((live || active) && (!focused() || now - lastFrame > 300 || (live && !receiver(name))))
           abort();
         lastFrame = now;
         if (active && pad) scanRun(active, pad);
         const info = !pad
-          ? "Подключите один геймпад и нажмите любую кнопку"
-          : "Геймпад подключён · " +
+          ? padIssue
+          : layout.title +
+            " · " +
             (pad.buttons
-              .map((b, i) =>
-                b.pressed
-                  ? [
-                      "A",
-                      "B",
-                      "X",
-                      "Y",
-                      "LB",
-                      "RB",
-                      "LT",
-                      "RT",
-                      "View",
-                      "Menu",
-                      "LS",
-                      "RS",
-                      "↑",
-                      "↓",
-                      "←",
-                      "→",
-                    ][i] || "№" + i
-                  : "",
-              )
+              .map((b, i) => (b.pressed ? layout.buttons[i] || "№" + i : ""))
               .filter(Boolean)
               .join(" + ") || "готов");
         if ($("device").textContent !== info) $("device").textContent = info;
@@ -1196,6 +1309,7 @@
       }
       requestAnimationFrame(frame);
     }
+    refreshLabels();
     render();
     requestAnimationFrame(frame);
     return () => {
