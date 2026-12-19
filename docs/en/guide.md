@@ -23,6 +23,22 @@ TipPad reads one controller with Gamepad API `mapping="standard"`. It targets Xb
 | Triggers              | LT, RT     | L2, R2      |
 | Stick clicks          | LS, RS     | L3, R3      |
 
+## Floating panel
+
+![Panel settings with 100% scale, 60% idle opacity and the top right corner selected](../images/appearance.png)
+
+Drag the dotted header to move the panel. To move it with the keyboard, press Tab until the header has focus, then use the arrow keys.
+
+1. Select the sliders button **Вид панели** (Panel appearance).
+2. Choose one of the four corners or leave the panel in place. Adjust the scale (70-130%) and idle opacity (20-100%). The panel becomes fully opaque when you hover over it, focus a control inside it or see a confirmation prompt.
+3. Select **Сбросить** (Reset) to restore the default panel settings. Select **Готово** (Done) to close the settings.
+
+**Мини** (Compact) switches to a smaller layout and keeps the current sending mode. Select **Все** (All) to restore the full layout. Press the minus button to collapse the panel to a small, movable TipPad button. Press **+** to expand it.
+
+**Live sending turns off if you drag the panel, open its appearance settings or collapse it.** It stays off when you close the settings or expand the panel. To enable it again, select **Включить отправку** and confirm.
+
+Violentmonkey remembers the position, scale, idle opacity and whether the panel is compact or collapsed. These settings apply to all rooms. The offline demo keeps them until you reload the page.
+
 ## Choose a room profile
 
 The script starts in practice mode and checks the visible room name against the URL. If either is missing, the panel may stay hidden. Open the standard split chat layout. In a new room select **Профили** and duplicate the sample profile. Check the recipient and edit the threshold. Set a slot to 0 to disable it. A threshold of 0 requires confirmation for every nonzero action.
@@ -45,7 +61,7 @@ Try both sides in practice first. **Проверка формы** opens the site
 
 Amounts up to and including the limit execute on release. Above the limit, wait for the prompt. Tap one shoulder button (LB/RB or L1/R1) for 40-400 ms, release for 65-900 ms and hold the same button for one second. Complete the gesture within seven seconds. For a sequence, release within two seconds after confirmation.
 
-Esc, switching tabs or losing the controller disarms the panel. **Мини** changes the panel size and keeps the mode. The minus button disarms and collapses it.
+Esc, switching tabs or losing the controller turns off live sending. See [Floating panel](#floating-panel) for the effects of moving, resizing and collapsing the panel.
 
 ## Program a sequence
 
