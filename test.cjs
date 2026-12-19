@@ -39,7 +39,7 @@ assert.throws(() => stamp(src.replace("// @updateURL", "// @downloadURL"), "1.3.
 console.log("Stable/Beta metadata, versions and shared userscript identity passed");
 const core = vm.runInNewContext(
   src.slice(0, src.indexOf("const demo =")) +
-    "return {controller,original,valid,plan,examples,patternsFor,preference,chooseLayout}; })();",
+    "return {controller,panelGesture,original,valid,plan,examples,patternsFor,preference,chooseLayout}; })();",
 );
 const amounts = [2, 5, 20, 25, 3, 6, 9, 12, 10, 30, 40, 60];
 assert.deepEqual(
@@ -120,6 +120,68 @@ assert.equal(core.chooseLayout("ps", xboxId).type, "ps");
 assert.equal(core.chooseLayout("xbox", psId).type, "xbox");
 assert.deepEqual([...core.chooseLayout("auto", psId).keys], ["↓ ×", "→ ○", "← □", "↑ △"]);
 assert.deepEqual([...core.chooseLayout("auto", xboxId).keys], ["↓ A", "→ B", "← X", "↑ Y"]);
+function gamepadButtons(ids) {
+  return Array.from({ length: 17 }, (_, i) => ({
+    value: +ids.includes(i),
+    pressed: ids.includes(i),
+  }));
+}
+
+// Each segment is [duration in ms, ...held buttons]. Record every triggering frame.
+function gestureTimes(...segments) {
+  const gesture = core.panelGesture();
+  const fired = [];
+  let now = 0;
+  for (const segment of segments) {
+    if (segment === "reset") {
+      gesture.reset();
+      continue;
+    }
+    if (segment === "gap") {
+      now += 260; // Missing frames during an otherwise valid inter-click pause.
+      continue;
+    }
+    const [duration, ...ids] = segment;
+    const buttons = gamepadButtons(ids);
+    for (let dt = 0; dt < duration; dt += 10)
+      if (gesture.step(now + dt, buttons)) fired.push(now + dt);
+    now += duration;
+  }
+  return fired;
+}
+for (const stick of [10, 11]) {
+  for (const [first, pause, second, valid] of [
+    [30, 50, 30, true],
+    [300, 450, 300, true],
+    [29, 100, 100, false],
+    [301, 100, 100, false],
+    [100, 49, 100, false],
+    [100, 451, 100, false],
+    [100, 100, 29, false],
+    [100, 100, 301, false],
+  ])
+    assert.deepEqual(
+      gestureTimes([120], [first, stick], [pause], [second, stick], [600]),
+      valid ? [120 + first + pause + second] : [],
+      JSON.stringify({ stick, first, pause, second }),
+    );
+  const click = [100, stick];
+  const other = stick === 10 ? 11 : 10;
+  for (const sequence of [
+    [[119], click, [100], click],
+    [[180], click],
+    [[180], click, [100], [100, other]],
+    [[180], click, [100], [100, 10, 11]],
+    [[180], click, [50], [50, 4], [50], click],
+    [[180], click, [100], [100, stick, 0]],
+    [[180], click, [100], [1000, stick]],
+    [[180], click, [50], "gap", [50], click],
+    [[180], click, [50], "reset", [180], click],
+  ])
+    assert.deepEqual(gestureTimes(...sequence, [600]), [], JSON.stringify(sequence));
+}
+console.log("Both sticks, double-click timing, release, interruptions and reset passed");
+
 function sim(limit = 15, plans = null, layout = core.chooseLayout("auto", xboxId)) {
   let time = 0;
   const tips = [],
@@ -134,13 +196,7 @@ function sim(limit = 15, plans = null, layout = core.chooseLayout("auto", xboxId
   function tick(ms, ...ids) {
     for (let dt = 0; dt < ms; dt += 20) {
       time += 20;
-      pad.step(
-        time,
-        Array.from({ length: 17 }, (_, i) => ({
-          value: +ids.includes(i),
-          pressed: ids.includes(i),
-        })),
-      );
+      pad.step(time, gamepadButtons(ids));
     }
   }
   tick(200);
@@ -370,6 +426,7 @@ async function browserTest() {
     };
     await page.waitForSelector("#arm", { timeout: 2000 });
     assert.equal(await page.locator("#arm").isDisabled(), true);
+    await gestureWithoutProfile({ page, key, sent, openFixture });
     await page.click("#settings");
     assert.equal(await page.inputValue("#list"), "demo_room");
     await page.click("#copy");
@@ -400,7 +457,7 @@ async function browserTest() {
     );
     assert.deepEqual(await sent(), []);
     await page.click("#updates summary");
-    await panelBrowser({ page, arm, tap, sent, openFixture });
+    await panelBrowser({ page, key, arm, tap, sent, openFixture });
     await layoutBrowser({ page, key, tap, arm, sent, status, shot });
     await page.click("#settings");
     assert.equal(await page.locator(".entry").count(), 12);
@@ -551,7 +608,40 @@ async function browserTest() {
   }
 }
 
-async function panelBrowser({ page, arm, tap, sent, openFixture }) {
+async function doubleClickStick(key, stick) {
+  await key([stick]);
+  await key([]);
+  await key([stick]);
+  await key([], 280);
+}
+
+async function gestureWithoutProfile({ page, key, sent, openFixture }) {
+  await key([], 280);
+  await key([10]);
+  await key([], 560);
+  assert(await page.isVisible("#settings"), "a single click must not collapse the panel");
+  await key([10]);
+  await key([]);
+  await key([11]);
+  await key([], 560);
+  assert(await page.isVisible("#settings"), "clicks on different sticks must not combine");
+  await doubleClickStick(key, 10);
+  assert(await page.isVisible("main.mini"));
+  const panelView = await page.evaluate(() => window.panelView);
+  assert.equal(panelView.collapsed, true);
+  assert.deepEqual(await sent(), []);
+
+  await openFixture({ panelView });
+  await page.waitForSelector("main.mini", { timeout: 3000 });
+  await key([], 280);
+  await doubleClickStick(key, 11);
+  assert(await page.isVisible("#settings"));
+  assert.equal(await page.evaluate(() => window.panelView.collapsed), false);
+  assert(await page.isDisabled("#arm"));
+  assert.deepEqual(await sent(), []);
+}
+
+async function panelBrowser({ page, key, arm, tap, sent, openFixture }) {
   const main = page.locator("main");
   const grip = page.locator("#grip");
   const view = () => page.evaluate(() => window.panelView);
@@ -691,6 +781,22 @@ async function panelBrowser({ page, arm, tap, sent, openFixture }) {
   await practice();
   assert.deepEqual(await sent(), []);
   console.log("Panel movement, visibility, persistence, resize and disarming passed");
+
+  await arm();
+  await doubleClickStick(key, 11);
+  await practice();
+  assert(await page.isVisible("main.mini"));
+  assert.equal((await view()).collapsed, true);
+  await tap(0);
+  assert(await page.isVisible("main.mini"));
+  await doubleClickStick(key, 10);
+  await practice();
+  assert(await page.isVisible("#grid"));
+  assert.equal((await view()).collapsed, false);
+  assert.equal(await page.getAttribute("#singleTab", "aria-pressed"), "true");
+  await tap(0);
+  assert.deepEqual(await sent(), []);
+  console.log("Panel gestures with and without a profile, persistence and disarming passed");
 }
 
 async function updateBrowser(page) {
@@ -845,6 +951,7 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await key([], 900);
   await key([10], 1000);
   await key([], 300);
+  assert(await page.isVisible("#seriesTab"), "holding the left stick must keep the panel open");
   assert.equal(await page.getAttribute("#seriesTab", "aria-pressed"), "true");
   await shot("series");
   assert.equal(await page.innerText(".card b"), "↓ ×");
@@ -856,6 +963,7 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await key([], 350);
   await key([11], 1000);
   await key([], 250);
+  assert(await page.isVisible("#singleTab"), "holding the right stick must keep the panel open");
   assert.equal(await page.getAttribute("#singleTab", "aria-pressed"), "true");
   await page.click("#seriesTab");
   await page.locator(".card").first().click();

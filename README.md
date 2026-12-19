@@ -23,9 +23,17 @@ Reload the room. The interface is in Russian. Open **Профили** (Profiles)
 
 ## Adjust the floating panel
 
-In TipPad 1.4.0, drag the dotted header to move the panel, or focus the header and use the arrow keys. Select the sliders button **Вид панели** (Panel appearance) to [choose a corner, scale and idle opacity](docs/en/guide.md#floating-panel).
+In TipPad 1.5.0, **double-click either stick** (LS or RS, L3 or R3) to collapse or expand the panel, even without a room profile. Press and release the same stick twice. Holding it for 0.8 seconds still switches between single tips and sequences.
+
+Drag the dotted header to move the panel, or focus the header and use the arrow keys. Select the sliders button **Вид панели** (Panel appearance) to [choose a corner, scale and idle opacity](docs/en/guide.md#floating-panel).
 
 **Мини** (Compact) keeps the current sending mode. The minus button collapses the panel to a small, movable TipPad button. Press **+** to expand it. If you drag the panel, open **Вид панели** or collapse the panel, live sending turns off and stays off until you enable it again.
+
+## Transfer settings
+
+In the full panel, select **Импорт / экспорт** (Import / export). Before importing, choose **Экспорт YAML** to back up all saved profiles, the controller layout and panel settings to a local file. Keep it private. It contains room names and amounts.
+
+To [import settings](docs/en/guide.md#transfer-settings), choose **Выбрать YAML**, review the changes and approve any profile replacements before selecting **Импортировать**. Live sending stays off. Check **ТЕСТ** and the amounts, then reload other room tabs.
 
 ## Project status
 

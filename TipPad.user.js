@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.4.0
+// @version      1.5.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Одиночные чаевые и настраиваемые серии для любой руки. При запуске включён тест.
@@ -128,6 +128,15 @@
         row[2] <= 86400,
     );
 
+  function pressedButtons(buttons) {
+    const down = [];
+    for (let i = 0; i < buttons.length; i++) {
+      const b = buttons[i];
+      if (b.pressed || b.value > 0.12) down.push(i);
+    }
+    return down;
+  }
+
   // Only a clean press and release selects a slot. A held control cannot re-arm.
   function controller(profile, onTip, show, switchMode, getLayout = () => layouts.both) {
     const left = [13, 15, 14, 12],
@@ -158,11 +167,7 @@
       const gap = last !== null && (now - last > 220 || now < last);
       last = now;
       if (gap) return reset("Пауза ввода. Отпустите кнопки");
-      const down = [];
-      for (let i = 0; i < buttons.length; i++) {
-        const b = buttons[i];
-        if (b.pressed || b.value > 0.12) down.push(i);
-      }
+      const down = pressedButtons(buttons);
       const n = down.length,
         k = down[0];
       const cancel = () => reset("Отменено · отпустите кнопки");
@@ -173,6 +178,7 @@
       }
       if (pending && now >= deadline) return reset("Время вышло · отменено");
       if (phase === "switch") {
+        if (!n && now - since <= 300) return reset(); // Possible first panel click.
         if (n !== 1 || k !== button) return cancel();
         if (now - since >= 800) {
           reset();
@@ -284,6 +290,253 @@
         return !!pending;
       },
     };
+  }
+
+  // Independent of the room profile. Only the second clean release can toggle the panel.
+  function panelGesture() {
+    let phase = "idle",
+      last = null,
+      since = null,
+      stick;
+    function reset() {
+      phase = "idle";
+      last = since = null;
+      return false;
+    }
+    function step(now, buttons) {
+      if (!Number.isFinite(now) || (last !== null && (now < last || now - last > 220)))
+        return reset();
+      last = now;
+      const down = pressedButtons(buttons);
+      const key = down[0];
+      if (down.length > 1 || (down.length && key !== 10 && key !== 11)) return reset();
+
+      if (phase === "pause" && now - since > 450) phase = "idle";
+      if (phase === "idle" || phase === "pause") {
+        if (!down.length) {
+          since ??= now;
+          return false;
+        }
+        if (phase === "idle" && (since === null || now - since < 120)) return reset();
+        if (phase === "pause" && (key !== stick || now - since < 50)) return reset();
+        phase = phase === "idle" ? "first" : "second";
+        stick = key;
+        since = now;
+        return false;
+      }
+
+      if (now - since > 300) return reset();
+      if (down.length) return key === stick ? false : reset();
+      if (now - since < 30) return reset();
+      if (phase === "second") {
+        reset();
+        return true;
+      }
+      phase = "pause";
+      since = now;
+      return false;
+    }
+    return { step, reset };
+  }
+
+  const defaultView = { x: 0, y: 1, scale: 100, opacity: 100, compact: false, collapsed: false };
+  const configLimit = 1024 * 1024;
+
+  // TipPad/1 uses two-space block maps and lists. Quoted scalars use YAML's
+  // JSON-compatible escapes. No object constructors, aliases, tags or includes.
+  function parseBlocks(text) {
+    const lines = [];
+    const invalid = (line) => {
+      throw Error("Ошибка YAML в строке " + line);
+    };
+    if (typeof text !== "string" || text.length > configLimit) throw Error("Лимит YAML - 1 МиБ");
+    let finished = false;
+    for (const [index, raw] of text
+      .replace(/^\uFEFF/, "")
+      .split(/\r?\n/)
+      .entries()) {
+      const line = index + 1;
+      const value = raw.trim();
+      if (!value || value.startsWith("#")) continue;
+      if (finished || /[\t\r\x00]/.test(raw) || lines.length > 60000) invalid(line);
+      if (raw === "---" && !lines.length) continue;
+      if (raw === "...") {
+        finished = true;
+        continue;
+      }
+      const spaces = raw.length - raw.trimStart().length;
+      if (spaces % 2 || spaces > 8 || !raw.startsWith(" ".repeat(spaces))) invalid(line);
+      const level = spaces / 2;
+      if (value === "-" || value.startsWith("- ")) {
+        const rest = value.slice(1).trim();
+        lines.push({ level, value: rest === "null" ? "- null" : "-", line });
+        if (rest && rest !== "null") lines.push({ level: level + 1, value: rest, line });
+      } else lines.push({ level, value, line });
+    }
+    const scalar = (s, line) => {
+      if (/^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/.test(s))
+        return JSON.parse(s);
+      if (s.startsWith('"')) {
+        try {
+          return JSON.parse(s);
+        } catch {
+          invalid(line);
+        }
+      }
+      if (/^'(?:[^']|'')*'$/.test(s)) return s.slice(1, -1).replaceAll("''", "'");
+      if (/^[\p{L}_][\p{L}\p{N}_ .\/-]*$/u.test(s)) return s;
+      invalid(line);
+    };
+    let i = 0;
+    function block(level) {
+      const first = lines[i];
+      if (!first || first.level !== level || level > 4) invalid(first?.line ?? "EOF");
+      const list = first.value.startsWith("-");
+      const result = list ? [] : Object.create(null);
+      while (i < lines.length && lines[i].level >= level) {
+        const { value, line, level: indent } = lines[i++];
+        if (indent !== level) invalid(line);
+        if (list) {
+          if (value !== "-" && value !== "- null") invalid(line);
+          result.push(value === "-" ? block(level + 1) : null);
+        } else {
+          const pair = /^([a-zA-Z][a-zA-Z0-9]*):(?: +(.+))?$/.exec(value);
+          if (!pair || Object.hasOwn(result, pair[1])) invalid(line);
+          result[pair[1]] = pair[2] === undefined ? block(level + 1) : scalar(pair[2], line);
+        }
+      }
+      return result;
+    }
+    return block(0);
+  }
+
+  function readConfig(text) {
+    const data = parseBlocks(text);
+    const check = (ok, field) => {
+      if (!ok) throw Error("Проверьте данные YAML · " + field);
+    };
+    function fields(obj, names) {
+      check(
+        obj &&
+          typeof obj === "object" &&
+          !Array.isArray(obj) &&
+          Object.keys(obj).every((k) => names.includes(k)),
+        names.join(", "),
+      );
+    }
+    fields(data, ["format", "layout", "panel", "profiles"]);
+    const { layout, panel } = data;
+    check(data.format === "TipPad/1", "формат TipPad/1");
+    if (layout !== undefined) check(["auto", "xbox", "ps"].includes(layout), "раскладка");
+    if (panel !== undefined) {
+      fields(panel, Object.keys(defaultView));
+      check(
+        [panel.x, panel.y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1) &&
+          whole(panel.scale, 130) &&
+          panel.scale >= 70 &&
+          panel.scale % 5 === 0 &&
+          whole(panel.opacity, 100) &&
+          panel.opacity >= 20 &&
+          panel.opacity % 5 === 0 &&
+          typeof panel.compact === "boolean" &&
+          typeof panel.collapsed === "boolean",
+        "вид панели",
+      );
+    }
+    const profiles = new Map();
+    check(Array.isArray(data.profiles) && data.profiles.length, "профили");
+    for (const item of data.profiles) {
+      fields(item, ["room", "limit", "slots", "patterns"]);
+      const { room, limit, patterns } = item;
+      check(roomOK(room) && !profiles.has(room), "имя или повтор комнаты");
+      check(Array.isArray(item.slots) && item.slots.length === 12, room + " · 12 сумм");
+      const slots = item.slots.map((row) => {
+        fields(row, ["amount", "label", "seconds"]);
+        return [row.amount, row.label, row.seconds];
+      });
+      check(Array.isArray(patterns) && patterns.length === 4, room + " · 4 серии");
+      for (const pattern of patterns) {
+        if (pattern !== null) fields(pattern, ["name", "line", "seconds", "repeat"]);
+      }
+      const profile = { limit, slots, patterns };
+      check(valid(profile), room + " · порог, суммы или серии");
+      profiles.set(room, profile);
+    }
+    return { profiles, layout, panel };
+  }
+
+  function writeConfig({ profiles, layout, panel }) {
+    const lines = ['format: "TipPad/1"'];
+    const quote = (value) =>
+      JSON.stringify(value).replace(
+        /[\u0085\u2028\u2029]/g,
+        (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
+      );
+    if (layout !== undefined) lines.push("layout: " + quote(layout));
+    if (panel !== undefined) {
+      lines.push("panel:");
+      for (const k of Object.keys(defaultView)) lines.push("  " + k + ": " + quote(panel[k]));
+    }
+    lines.push("profiles:");
+    for (const [room, p] of profiles) {
+      lines.push("  - room: " + quote(room), "    limit: " + p.limit, "    slots:");
+      for (const [amount, label, seconds] of p.slots) {
+        lines.push(
+          "      - amount: " + amount,
+          "        label: " + quote(label),
+          "        seconds: " + seconds,
+        );
+      }
+      lines.push("    patterns:");
+      for (const entry of patternsFor(p, room)) {
+        if (!entry) lines.push("      - null");
+        else
+          lines.push(
+            "      - name: " + quote(entry.name),
+            "        line: " + quote(entry.line),
+            "        seconds: " + entry.seconds,
+            "        repeat: " + entry.repeat,
+          );
+      }
+    }
+    return lines.join("\n") + "\n";
+  }
+
+  function configFile(settings) {
+    const source = writeConfig(settings);
+    const file = new Blob([source], { type: "application/yaml;charset=utf-8" });
+    if (file.size > configLimit) throw Error("Все настройки вместе превышают лимит в 1 МиБ");
+    readConfig(source);
+    return file;
+  }
+
+  // Validate and preview first. Commit the spend-related profiles last and
+  // restore earlier settings on any synchronous write or read-back failure.
+  function saveConfig(updates) {
+    const undo = [];
+    try {
+      for (const [key, value, previous] of updates) {
+        if (JSON.stringify(previous) === JSON.stringify(value)) continue;
+        undo.unshift([key, previous]);
+        GM_setValue(key, value);
+        if (JSON.stringify(GM_getValue(key, null)) !== JSON.stringify(value)) throw Error();
+      }
+    } catch {
+      let restored = true;
+      for (const [key, value] of undo) {
+        try {
+          GM_setValue(key, value);
+          if (JSON.stringify(GM_getValue(key, null)) !== JSON.stringify(value)) restored = false;
+        } catch {
+          restored = false;
+        }
+      }
+      throw Error(
+        restored
+          ? "Не удалось сохранить импорт. Настройки восстановлены."
+          : "Ошибка записи. Проверьте настройки и восстановите резервную копию.",
+      );
+    }
   }
 
   const demo = location.protocol === "file:" && location.pathname.endsWith("/demo.html");
@@ -411,7 +664,7 @@
   // when content, zoom or the viewport changes. Never persist an armed state.
   function panelView(main, $, disarm, click) {
     const key = "panelView.v1";
-    const defaults = { x: 0, y: 1, scale: 100, opacity: 100, compact: false, collapsed: false };
+    const defaults = defaultView;
     let prefs = { ...defaults };
     try {
       const saved = GM_getValue(key, null);
@@ -481,8 +734,9 @@
       $("compact").textContent = prefs.compact ? "Все" : "Мини";
       $("compact").setAttribute("aria-pressed", String(prefs.compact));
       $("collapse").textContent = prefs.collapsed ? "+" : "−";
-      $("collapse").title = prefs.collapsed ? "Развернуть" : "Выключить и свернуть";
-      $("collapse").ariaLabel = $("collapse").title;
+      const action = prefs.collapsed ? "Развернуть" : "Выключить и свернуть";
+      $("collapse").ariaLabel = action;
+      $("collapse").title = action + " · дважды нажмите один и тот же стик";
       for (const field of ["scale", "opacity"]) {
         $(field).value = prefs[field];
         $(field + "Value").value = prefs[field] + "%";
@@ -588,9 +842,18 @@
     const observer = new ResizeObserver(() => position());
     observer.observe(main);
     window.addEventListener("resize", fit);
-    return () => {
+    function dispose() {
       observer.disconnect();
       window.removeEventListener("resize", fit);
+    }
+    return {
+      collapse,
+      dispose,
+      current: () => ({ ...prefs }),
+      restore(settings) {
+        prefs = { ...settings };
+        apply();
+      },
     };
   }
 
@@ -657,6 +920,8 @@
         #grid .off{color:#9390a6}
         .actions{margin-top:10px;flex-wrap:wrap}
         .actions button{flex:auto}
+        #options{gap:5px}
+        #options button{font-size:12px;padding:8px 5px}
         #arm,#save{background:#633aa5;border-color:#946ad7}
         .live #arm{font-weight:800}
         #device{display:block;margin-top:8px}
@@ -720,6 +985,19 @@
         .mini #grip{display:flex;flex:none}
         .mini #mode,.mini #room,.mini section,.mini #view{display:none}
         .mini header{box-shadow:none}
+        #config{color-scheme:dark;color:#f7f5ff;background:#171720;border:1px solid #535064;
+          padding:18px;border-radius:16px;width:min(470px,calc(100vw - 24px));max-height:calc(100dvh - 32px);
+          overflow:auto;overscroll-behavior:contain;font:14px/1.45 system-ui,sans-serif;box-shadow:0 14px 60px #0009}
+        #config::backdrop{background:#090812a1}
+        #config h3{font-size:17px;margin:0}
+        #config .actions{margin:12px 0}
+        #preview{padding:10px 12px;background:#262236;border-radius:10px;max-height:36dvh;
+          overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+        #preview:empty,#transferError:empty{display:none}
+        #replaceRow{display:flex;align-items:center;gap:6px;color:#ffd3a8;margin-top:10px}
+        #transferError{color:#ffb8ae}
+        #applyYaml{background:#633aa5;border-color:#946ad7}
+        #config .actions:last-child{margin-bottom:0}
       </style>
       <main>
         <header>
@@ -773,7 +1051,8 @@
           <p id="summary"></p>
           <p id="singleHelp"></p>
           <p id="switchHelp"></p>
-          <div class="actions" id="options"><button id="settings">Профили</button><button id="probe">Проверка формы</button></div>
+          <p id="panelHelp"></p>
+          <div class="actions" id="options"><button id="settings">Профили</button><button id="transfer">Импорт / экспорт</button><button id="probe">Проверка формы</button></div>
           <div class="actions"><button id="arm">Включить отправку</button></div>
           <p id="safety">В тесте списаний нет. Esc отменяет выбор. Смена вкладки выключает отправку.</p>
           <details id="updates" hidden>
@@ -809,7 +1088,21 @@
           <footer><div id="error" role="alert"></div>
           <div class="actions"><button id="back">Назад</button><button id="remove">Удалить</button><button id="save">Сохранить</button></div></footer>
         </section>
-      </main>`;
+      </main>
+      <dialog id="config" aria-labelledby="configTitle">
+        <h3 id="configTitle">Перенос настроек</h3>
+        <p>Экспорт включает имена комнат, суммы, пороги, серии, раскладку и вид панели. Храните файл в надёжном месте.</p>
+        <div class="actions">
+          <button id="exportYaml">Экспорт YAML</button>
+          <input type="file" id="yamlFile" accept=".yaml,.yml" hidden>
+          <button id="pickYaml">Выбрать YAML</button>
+        </div>
+        <p>Выберите файл TipPad до 1 МиБ. Сверьте суммы перед импортом. Остальные комнаты сохранятся.</p>
+        <div id="preview" role="region" aria-label="Предпросмотр импорта" tabindex="0"></div>
+        <label id="replaceRow" hidden><input type="checkbox" id="replaceYaml"> Разрешить замену изменённых профилей</label>
+        <p id="transferError" role="alert"></p>
+        <div class="actions"><button id="closeYaml">Закрыть</button><button id="applyYaml" disabled>Импортировать</button></div>
+      </dialog>`;
     const $ = (id) => root.getElementById(id);
     const main = root.querySelector("main");
     if (!demo && typeof GM_info !== "undefined" && GM_info.script?.version) {
@@ -862,6 +1155,7 @@
       active = null,
       editingSlot = 0,
       stoppedRun = false;
+    const gesture = panelGesture();
     const focused = () =>
       !document.hidden && document.hasFocus() && room() === name && host.isConnected;
     function status(message, sec) {
@@ -871,6 +1165,7 @@
     function stop(message) {
       ++epoch;
       live = false;
+      gesture.reset();
       machine?.reset();
       if (active) {
         stoppedRun = true;
@@ -918,6 +1213,8 @@
         layout.faces +
         ". Для следующих строк сначала зажмите верхнюю кнопку или полностью выжмите курок на той же стороне.";
       $("switchHelp").textContent = "Удерживайте " + layout.sticks + " 0,8 с для смены режима.";
+      $("panelHelp").textContent =
+        "Свернуть или развернуть панель - дважды нажмите " + layout.sticks + ".";
       $("pauseHelp").textContent =
         layout.banks[1] + " - пауза и продолжение. Любая другая кнопка или Esc - стоп.";
       labelGrid();
@@ -1220,15 +1517,164 @@
       }
       write(key, p);
     });
-    const disposeView = panelView(
+    const view = panelView(
       main,
       $,
       () => {
+        gesture.reset();
         if (live || active || busy || machine?.pending) stop("Тест · управление сброшено");
         else machine?.reset();
       },
       click,
     );
+    const config = $("config");
+    let pendingImport,
+      importId = 0;
+    function resetImport() {
+      importId++;
+      pendingImport = undefined;
+      $("transferError").textContent = $("preview").textContent = "";
+      $("replaceRow").hidden = $("applyYaml").disabled = true;
+      $("replaceYaml").checked = false;
+      $("yamlFile").value = "";
+    }
+    function snapshotConfig() {
+      return {
+        profiles: load(),
+        layout: preference(GM_getValue(layoutKey, "auto")),
+        panel: GM_getValue("panelView.v1", view.current()),
+      };
+    }
+    click("transfer", () => {
+      if (busy || active || config.open) return;
+      stop("Тест · перенос настроек");
+      gesture.reset();
+      resetImport();
+      config.showModal();
+    });
+    config.onclose = resetImport;
+    click("closeYaml", () => config.close());
+    click("exportYaml", () => {
+      if (!config.open) return;
+      try {
+        const file = configFile(snapshotConfig());
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(file);
+        link.download = "TipPad-" + new Date().toISOString().slice(0, 10) + ".yaml";
+        config.append(link);
+        try {
+          link.click();
+        } finally {
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+        }
+      } catch (e) {
+        $("transferError").textContent = e.message;
+      }
+    });
+    click("pickYaml", () => {
+      resetImport();
+      $("yamlFile").click();
+    });
+    $("yamlFile").onchange = async () => {
+      const file = $("yamlFile").files[0];
+      resetImport();
+      if (!file || !config.open) return;
+      const id = importId;
+      try {
+        if (!/\.ya?ml$/i.test(file.name) || file.size > configLimit)
+          throw Error("Выберите файл .yaml или .yml до 1 МиБ");
+        const bytes = await file.arrayBuffer();
+        if (id !== importId || !config.open || disposed || room() !== name) return;
+        const incoming = readConfig(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+        const before = snapshotConfig();
+        const preview = [];
+        let replace = false;
+        if (incoming.layout)
+          preview.push(
+            "Раскладка · " + { auto: "Авто", xbox: "Xbox", ps: "PlayStation" }[incoming.layout],
+          );
+        if (incoming.panel) {
+          const p = incoming.panel;
+          preview.push(
+            "Панель · масштаб " +
+              p.scale +
+              "% · непрозрачность " +
+              p.opacity +
+              "% · " +
+              (p.collapsed ? "свёрнута" : p.compact ? "мини" : "полная"),
+          );
+        }
+        for (const [key, p] of incoming.profiles) {
+          const old = before.profiles.get(key);
+          const changed =
+            old &&
+            writeConfig({ profiles: new Map([[key, old]]) }) !==
+              writeConfig({ profiles: new Map([[key, p]]) });
+          if (changed) replace = true;
+          preview.push(
+            (changed ? "Заменить" : old ? "Без изменений" : "Добавить") +
+              " · " +
+              key +
+              "\nБез подтверждения до " +
+              p.limit +
+              " ток.\n" +
+              p.slots.map(([amount]) => amount).join(" · ") +
+              "\nСерии, всего токенов · " +
+              p.patterns.map((entry) => (entry ? plan(entry).amount : "–")).join(" / "),
+          );
+        }
+        $("preview").textContent = preview.join("\n\n");
+        $("preview").scrollTop = 0;
+        $("replaceRow").hidden = !replace;
+        $("applyYaml").disabled = replace;
+        pendingImport = { incoming, before, replace };
+      } catch (e) {
+        if (id === importId) $("transferError").textContent = e.message;
+      }
+    };
+    $("replaceYaml").onchange = () => {
+      $("applyYaml").disabled =
+        !pendingImport || (pendingImport.replace && !$("replaceYaml").checked);
+    };
+    click("applyYaml", () => {
+      if (!config.open || !pendingImport || (pendingImport.replace && !$("replaceYaml").checked))
+        return;
+      stop();
+      const { incoming, before } = pendingImport;
+      try {
+        if (writeConfig(snapshotConfig()) !== writeConfig(before))
+          throw Error("Настройки изменились в другой вкладке. Выберите файл заново.");
+        const updates = [];
+        if (incoming.layout) updates.push([layoutKey, incoming.layout, before.layout]);
+        if (incoming.panel) updates.push(["panelView.v1", incoming.panel, before.panel]);
+        const merged = new Map(before.profiles);
+        for (const [key, p] of incoming.profiles) merged.set(key, p);
+        // A merge must still fit into a single restorable backup.
+        configFile({
+          profiles: merged,
+          panel: incoming.panel ?? before.panel,
+          layout: incoming.layout ?? before.layout,
+        });
+        updates.push([storage, [...merged], [...before.profiles]]);
+        saveConfig(updates);
+      } catch (e) {
+        resetImport();
+        $("transferError").textContent = e.message;
+        return;
+      }
+      config.close();
+      if (incoming.panel) view.restore(incoming.panel);
+      if (incoming.layout) {
+        choice = incoming.layout;
+        padKey = undefined;
+        layout = chooseLayout(choice);
+        refreshLabels();
+      }
+      render();
+      status("Импорт выполнен · ТЕСТ · профилей в файле " + incoming.profiles.size);
+    });
+
     let padIssue = "";
     function readPad() {
       const pads = [...navigator.getGamepads()].filter((p) => p?.connected);
@@ -1245,14 +1691,15 @@
       return pads[0];
     }
     const identity = (pad) => pad && JSON.stringify([pad.index, pad.id, pad.buttons.length]);
-    function usable() {
+    function usable(allowCollapsed = false) {
       return (
         focused() &&
         $("editor").hidden &&
         $("designer").hidden &&
         $("appearance").hidden &&
+        !$("config").open &&
         !main.classList.contains("dragging") &&
-        !main.classList.contains("mini") &&
+        (allowCollapsed || !main.classList.contains("mini")) &&
         !document.querySelector("dialog[open]") &&
         !document.activeElement?.matches(
           "input,textarea,select,[contenteditable]:not([contenteditable=false])",
@@ -1306,6 +1753,7 @@
       ++epoch;
       live = true;
       stoppedRun = false;
+      gesture.reset();
       machine.reset();
       lastFrame = performance.now();
       main.classList.add("live");
@@ -1512,6 +1960,7 @@
     }
     click("probe", () => submit(null));
     const abort = () => {
+      gesture.reset();
       if (stoppedRun && !active && !live) {
         machine?.reset();
         return;
@@ -1550,6 +1999,7 @@
         const pad = readPad();
         const current = identity(pad);
         if (current !== padKey) {
+          gesture.reset();
           if (padKey || live) abort();
           else machine?.reset();
           padKey = current;
@@ -1574,8 +2024,12 @@
         if ($("device").textContent !== info) $("device").textContent = info;
         $("arm").disabled = !live && (!pad || !profile || busy);
         $("probe").disabled = busy || live || !profile;
-        if (!machine || !pad || busy || now < cooldown) machine?.reset();
-        else if (!usable()) {
+        const available = pad && !busy && !active && now >= cooldown;
+        const ready = available && usable(true);
+        if (!ready || machine?.pending) gesture.reset();
+        else if (gesture.step(now, pad.buttons)) view.collapse();
+        if (!machine || !available || main.classList.contains("mini")) machine?.reset();
+        else if (!ready) {
           machine.reset();
           if (live) stop("Тест · выйдите из поля ввода или диалога");
           else if (focused() && pad.buttons.some((b) => b.pressed))
@@ -1593,7 +2047,7 @@
     return () => {
       disposed = true;
       stop();
-      disposeView();
+      view.dispose();
       for (const [target, type, fn] of events) target.removeEventListener(type, fn, true);
       host.remove();
     };
