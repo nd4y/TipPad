@@ -1,0 +1,20 @@
+{
+  "name": "tippad",
+  "version": "1.3.0",
+  "private": true,
+  "description": "One-handed gamepad controls and local practice for Chaturbate tips",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "version": "node channel.cjs",
+    "format": "prettier --config .standards/format.json --write TipPad.user.js demo.html channel.cjs test.cjs package.json .repo-policy.json \"*.md\" \"docs/**/*.md\" \".github/workflows/*.yml\"",
+    "check": "node --check TipPad.user.js && node --check test.cjs && node channel.cjs --check && node .standards/check.mjs structure",
+    "test": "node test.cjs",
+    "test:browser": "node test.cjs --browser"
+  },
+  "devDependencies": {
+    "playwright": "1.61.1",
+    "prettier": "3.9.10"
+  }
+}
