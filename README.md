@@ -21,6 +21,12 @@ Reload the room. The interface is in Russian. Open **Профили** (Profiles)
 
 **ТЕСТ** is practice mode. **Включить отправку** enables real token spending after confirmation. The default direct limit is 15 tokens per action, including an entire sequence. Set it to 0 to confirm every action. There is no session spending cap. Press Esc to disarm. Check the [guide](docs/en/guide.md) before enabling payments.
 
+## Adjust the floating panel
+
+In TipPad 1.4.0, drag the dotted header to move the panel, or focus the header and use the arrow keys. Select the sliders button **Вид панели** (Panel appearance) to [choose a corner, scale and idle opacity](docs/en/guide.md#floating-panel).
+
+**Мини** (Compact) keeps the current sending mode. The minus button collapses the panel to a small, movable TipPad button. Press **+** to expand it. If you drag the panel, open **Вид панели** or collapse the panel, live sending turns off and stays off until you enable it again.
+
 ## Project status
 
 TipPad is experimental. It targets desktop Chromium browsers with Violentmonkey and the site's split chat layout. A changed layout can prevent sending. There is no packaged release.

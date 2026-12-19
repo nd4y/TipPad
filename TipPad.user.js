@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.3.0
+// @version      1.4.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Одиночные чаевые и настраиваемые серии для любой руки. При запуске включён тест.
@@ -277,7 +277,13 @@
         prompt("Держите " + name + " · " + Math.floor(elapsed / 100) * 10 + "%");
       }
     }
-    return { step, reset };
+    return {
+      step,
+      reset,
+      get pending() {
+        return !!pending;
+      },
+    };
   }
 
   const demo = location.protocol === "file:" && location.pathname.endsWith("/demo.html");
@@ -401,10 +407,197 @@
     }
   }
 
+  // Store fractions of the space left around the panel, so corners stay pinned
+  // when content, zoom or the viewport changes. Never persist an armed state.
+  function panelView(main, $, disarm, click) {
+    const key = "panelView.v1";
+    const defaults = { x: 0, y: 1, scale: 100, opacity: 100, compact: false, collapsed: false };
+    let prefs = { ...defaults };
+    try {
+      const saved = GM_getValue(key, null);
+      for (const field of ["x", "y"]) {
+        const value = saved?.[field];
+        if (Number.isFinite(value) && value >= 0 && value <= 1) prefs[field] = value;
+      }
+      for (const field of ["opacity", "scale"]) {
+        const input = $(field);
+        if (!Number.isFinite(saved?.[field])) continue;
+        input.value = saved[field];
+        if (input.valueAsNumber === saved?.[field]) prefs[field] = input.valueAsNumber;
+      }
+      prefs.compact = saved?.compact === true;
+      prefs.collapsed = saved?.collapsed === true;
+    } catch {
+      // An unreadable preference must not prevent the controls from opening.
+    }
+    const save = () => {
+      try {
+        GM_setValue(key, { ...prefs });
+      } catch {
+        $("status").textContent = "Вид панели сохранён только в этой вкладке";
+      }
+    };
+    const grip = $("grip");
+    const corners = [...$("corners").children];
+    // A mouse click should not keep the overlay opaque after the cursor leaves.
+    // Keyboard navigation and editable fields retain their focus.
+    main.addEventListener("click", (e) => {
+      if (!e.isTrusted || !e.detail) return;
+      const focused = main.getRootNode().activeElement;
+      if (focused?.matches("button,summary,a,#grip")) focused.blur();
+    });
+    let drag, zoom, margin, width, height;
+    function position(left, top) {
+      const dx = Math.max(0, width - main.offsetWidth * zoom);
+      const dy = Math.max(0, height - main.offsetHeight * zoom);
+      if (left !== undefined && dx) prefs.x = Math.max(0, Math.min(1, (left - margin) / dx));
+      if (top !== undefined && dy) prefs.y = Math.max(0, Math.min(1, (top - margin) / dy));
+      const x = Math.round(margin + dx * prefs.x);
+      const y = Math.round(margin + dy * prefs.y);
+      main.style.transform = `translate(${x}px,${y}px) scale(${zoom})`;
+      if (!$("appearance").hidden) {
+        for (const button of corners) {
+          const [v, h] = button.dataset.corner;
+          button.setAttribute(
+            "aria-pressed",
+            String(prefs.x === +(h === "r") && prefs.y === +(v === "b")),
+          );
+        }
+      }
+    }
+    function fit() {
+      const screen = document.documentElement;
+      margin = screen.clientWidth < 420 || screen.clientHeight < 420 ? 6 : 14;
+      width = Math.max(1, screen.clientWidth - margin * 2);
+      height = Math.max(1, screen.clientHeight - margin * 2);
+      zoom = Math.min(prefs.scale / 100, width / (prefs.collapsed ? 150 : 320));
+      main.style.setProperty("--max-w", Math.floor(width / zoom) + "px");
+      main.style.setProperty("--max-h", Math.floor(height / zoom) + "px");
+      position();
+    }
+    function apply() {
+      main.classList.toggle("compact", prefs.compact);
+      main.classList.toggle("mini", prefs.collapsed);
+      $("compact").textContent = prefs.compact ? "Все" : "Мини";
+      $("compact").setAttribute("aria-pressed", String(prefs.compact));
+      $("collapse").textContent = prefs.collapsed ? "+" : "−";
+      $("collapse").title = prefs.collapsed ? "Развернуть" : "Выключить и свернуть";
+      $("collapse").ariaLabel = $("collapse").title;
+      for (const field of ["scale", "opacity"]) {
+        $(field).value = prefs[field];
+        $(field + "Value").value = prefs[field] + "%";
+      }
+      main.style.setProperty("--rest", String(prefs.opacity / 100));
+      fit();
+    }
+    function settings(open) {
+      $("view").setAttribute("aria-expanded", String(open));
+      $("appearance").hidden = !open;
+      $("panel").hidden = $("compact").hidden = open;
+      main.scrollTop = 0;
+      position();
+    }
+    click("view", () => {
+      disarm();
+      settings($("appearance").hidden);
+    });
+    click("doneView", () => {
+      settings(false);
+      $("view").focus({ preventScroll: true });
+    });
+    click("resetView", () => {
+      prefs = { ...defaults };
+      apply();
+      save();
+    });
+    for (const button of corners) {
+      button.onclick = (e) => {
+        if (!e.isTrusted) return;
+        const [v, h] = button.dataset.corner;
+        prefs.x = h === "r" ? 1 : 0;
+        prefs.y = v === "b" ? 1 : 0;
+        position();
+        save();
+      };
+    }
+    for (const field of ["scale", "opacity"]) {
+      const input = $(field);
+      input.oninput = () => {
+        $(field + "Value").value = input.value + "%";
+      };
+      // Change size on release so the slider stays under the pointer.
+      input.onchange = () => {
+        prefs[field] = input.valueAsNumber;
+        apply();
+        save();
+      };
+    }
+    click("compact", () => {
+      prefs.compact = !prefs.compact;
+      apply();
+      save();
+    });
+    function collapse() {
+      disarm();
+      settings(false);
+      prefs.collapsed = !prefs.collapsed;
+      apply();
+      save();
+    }
+    click("collapse", collapse);
+    grip.onpointerdown = (e) => {
+      if (!e.isTrusted || !e.isPrimary || e.button !== 0 || drag) return;
+      const rect = main.getBoundingClientRect();
+      grip.setPointerCapture(e.pointerId);
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: rect.left, top: rect.top };
+      main.classList.add("dragging");
+      disarm();
+    };
+    grip.onpointermove = (e) => {
+      if (drag?.id !== e.pointerId) return;
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      drag.moved = true;
+      position(drag.left + dx, drag.top + dy);
+    };
+    grip.onpointerup =
+      grip.onpointercancel =
+      grip.onlostpointercapture =
+        (e) => {
+          if (drag?.id !== e.pointerId) return;
+          const { moved } = drag;
+          drag = null;
+          main.classList.remove("dragging");
+          if (moved) save();
+          else if (prefs.collapsed && e.type === "pointerup") collapse();
+        };
+    grip.onkeydown = (e) => {
+      if (!e.isTrusted || e.ctrlKey || e.altKey || e.metaKey) return;
+      const dx = Number(e.key === "ArrowRight") - Number(e.key === "ArrowLeft");
+      const dy = Number(e.key === "ArrowDown") - Number(e.key === "ArrowUp");
+      if (!dx && !dy) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = main.getBoundingClientRect();
+      disarm();
+      position(rect.left + 10 * dx, rect.top + 10 * dy);
+      save();
+    };
+    apply();
+    const observer = new ResizeObserver(() => position());
+    observer.observe(main);
+    window.addEventListener("resize", fit);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }
+
   function mount(name) {
     const host = document.createElement("div");
     host.style.cssText =
-      "position:fixed!important;bottom:14px!important;left:14px!important;z-index:2147483646!important;";
+      "position:fixed!important;inset:0 auto auto 0!important;width:0!important;height:0!important;overflow:visible!important;z-index:2147483646!important;";
     const root = host.attachShadow({ mode: "closed" });
     document.body.append(host);
     root.innerHTML = `
@@ -412,12 +605,36 @@
         :host{all:initial;color-scheme:dark}
         *{box-sizing:border-box}
         [hidden]{display:none!important}
-        main{width:min(396px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;
-          font:14px/1.4 system-ui,sans-serif;color:#f7f5ff;background:#171720fa;border:1px solid #464456;
+        main{position:absolute;left:0;top:0;transform-origin:top left;max-width:var(--max-w);
+          width:396px;max-height:var(--max-h);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+          font:14px/1.4 system-ui,sans-serif;color:#f7f5ff;background:#171720;border:1px solid #464456;
           border-radius:16px;padding:14px;box-shadow:0 8px 34px #0007;overflow-wrap:anywhere}
+        main{opacity:var(--rest,1)}
+        main:is(:hover,:focus-within,.attention,.running,.dragging),
+        main:has(#designer:not([hidden]),#editor:not([hidden]),#appearance:not([hidden])){opacity:1}
         header,.row,.actions{display:flex;align-items:center;gap:8px}
-        header{font-weight:750;font-size:16px}
-        header span{flex:1;font-size:12px;color:#d2cfe1}
+        header{position:sticky;top:0;z-index:1;background:#171720;box-shadow:0 -14px #171720,0 5px #171720;
+          font-weight:750;font-size:16px;gap:6px}
+        #grip{display:grid;grid-template-columns:10px auto 1fr;align-items:center;gap:0 7px;
+          flex:1;min-width:0;min-height:32px;cursor:grab;touch-action:none;user-select:none;border-radius:6px}
+        #grip::before{content:"";grid-row:1 / 3;width:10px;height:18px;
+          background:radial-gradient(circle,#9691ac 1.3px,transparent 1.6px) 0 0 / 5px 6px}
+        #grip:focus-visible{outline:2px solid #cc99ff;outline-offset:2px}
+        .dragging #grip{cursor:grabbing}
+        #room{grid-column:2 / -1;font-weight:500;font-size:12px;color:#c8c6d7;
+          white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #mode{justify-self:start;white-space:nowrap}
+        header button{flex:none}
+        #view,#collapse{width:32px;height:32px;display:grid;place-items:center;padding:0}
+        #view[aria-expanded=true],#corners button[aria-pressed=true]{
+          background:#3b2c54;color:#efdfff;border-color:#ae85ff}
+        #appearance{margin-top:15px}
+        #appearance label{display:flex;align-items:center;justify-content:space-between;font-weight:600}
+        #appearance output{font-variant-numeric:tabular-nums;color:#a2f5df}
+        #appearance input{display:block;width:100%;height:26px;margin:4px 0 10px;accent-color:#b590ff;cursor:pointer;padding:0}
+        #corners{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+        #corners button{font-size:20px;padding:6px;line-height:1.2}
+        #doneView{background:#633aa5;border-color:#946ad7}
         strong{color:#d2adff}
         small,p,label{font-size:13px;color:#c8c6d7}
         p{margin:8px 0}
@@ -467,10 +684,10 @@
         #editor footer{background:#171720;padding:4px 0}
         #entries{max-height:max(150px,calc(100dvh - 420px));overflow:auto;padding:0 5px 5px 3px;scrollbar-width:thin}
         #entries h4:first-child{margin-top:0}
-        #compact{padding:5px 8px;font-size:12px}
+        #compact{padding:5px 8px;font-size:12px;height:32px}
         .compact #panel>:is(#grid,#device,p,#options),.mini #compact{display:none}
         .compact #status{margin-bottom:0}
-        .compact{padding:10px;width:min(345px,calc(100vw - 28px))}
+        .compact{padding:10px;width:345px}
         .compact #arm{font-size:13px;padding:5px}
         #error,#invalid{color:#ffad9b}
         #tabs{background:#101018;border-radius:10px;padding:3px;gap:3px;margin-top:10px}
@@ -498,14 +715,40 @@
         .running #panel>:not(#status,#run,#layouts){display:none}
         .compact #seriesHelp,.compact #patterns,.compact #singleHelp{display:none}
         .compact #tabs button{font-size:12px;padding:4px 6px}
-        #collapse{font-size:16px;padding:4px 9px}
-        .mini{width:max-content;max-width:calc(100vw - 28px);padding:8px 10px}
-        .mini header span,.mini section{display:none}
+        #collapse{font-size:20px}
+        .mini{width:max-content;padding:5px 6px 5px 10px;border-radius:14px}
+        .mini #grip{display:flex;flex:none}
+        .mini #mode,.mini #room,.mini section,.mini #view{display:none}
+        .mini header{box-shadow:none}
       </style>
       <main>
-        <header>TipPad <em id="mode">ТЕСТ</em><span id="room"></span>
+        <header>
+          <div id="grip" tabindex="0" role="group" title="Перетащите панель или перемещайте стрелками" aria-label="Положение панели. Перетащите или используйте стрелки">
+            TipPad <em id="mode">ТЕСТ</em><span id="room"></span>
+          </div>
+          <button id="view" aria-label="Вид панели" title="Вид панели" aria-expanded="false" aria-controls="appearance">
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <path d="M2 6h3m5 0h8M2 14h8m5 0h3"/><circle cx="7.5" cy="6" r="2.4"/><circle cx="12.5" cy="14" r="2.4"/>
+            </svg>
+          </button>
           <button id="compact" aria-label="Переключить компактный вид">Мини</button>
           <button id="collapse" title="Выключить и свернуть" aria-label="Свернуть или развернуть">−</button></header>
+        <section id="appearance" hidden aria-label="Вид панели">
+          <label for="scale">Масштаб <output id="scaleValue" for="scale"></output></label>
+          <input id="scale" type="range" min="70" max="130" step="5">
+          <label for="opacity">Непрозрачность в покое <output id="opacityValue" for="opacity"></output></label>
+          <input id="opacity" type="range" min="20" max="100" step="5">
+          <p>При наведении и подтверждении панель видна полностью.</p>
+          <h4>Переместить в угол</h4>
+          <div id="corners">
+            <button data-corner="tl" aria-label="Слева вверху">↖</button>
+            <button data-corner="tr" aria-label="Справа вверху">↗</button>
+            <button data-corner="bl" aria-label="Слева внизу">↙</button>
+            <button data-corner="br" aria-label="Справа внизу">↘</button>
+          </div>
+          <p>Потяните за заголовок, чтобы поставить панель в любое место.</p>
+          <div class="actions"><button id="resetView">Сбросить</button><button id="doneView">Готово</button></div>
+        </section>
         <section id="panel">
           <div id="layouts" role="group" aria-label="Обозначения кнопок">
             <button data-layout="auto">Авто</button>
@@ -841,7 +1084,8 @@
     }
     function closeEditor() {
       $("editor").hidden = $("designer").hidden = true;
-      $("compact").hidden = $("collapse").hidden = false;
+      $("view").hidden = $("compact").hidden = $("collapse").hidden = false;
+      main.classList.toggle("compact", $("compact").getAttribute("aria-pressed") === "true");
       $("panel").hidden = false;
       render();
     }
@@ -867,8 +1111,7 @@
       editingSlot = i;
       const item = patternsFor(profile, name)[i];
       main.classList.remove("compact");
-      $("compact").textContent = "Мини";
-      $("panel").hidden = $("compact").hidden = $("collapse").hidden = true;
+      $("view").hidden = $("panel").hidden = $("compact").hidden = $("collapse").hidden = true;
       $("designer").hidden = false;
       $("patternKey").textContent = layout.keys[i] + " · " + name;
       $("patternName").value = item?.name ?? "Серия " + (i + 1);
@@ -934,7 +1177,7 @@
         return;
       }
       $("panel").hidden = true;
-      $("compact").hidden = $("collapse").hidden = true;
+      $("view").hidden = $("compact").hidden = $("collapse").hidden = true;
       $("editor").hidden = false;
       $("list").replaceChildren(...[...profiles.keys()].map((key) => new Option(key, key)));
       $("list").value = profiles.has(name) ? name : starter;
@@ -977,14 +1220,15 @@
       }
       write(key, p);
     });
-    click("compact", () => {
-      $("compact").textContent = main.classList.toggle("compact") ? "Все" : "Мини";
-    });
-    click("collapse", () => {
-      if (!$("editor").hidden) return;
-      stop("Тест · управление сброшено");
-      $("collapse").textContent = main.classList.toggle("mini") ? "+" : "−";
-    });
+    const disposeView = panelView(
+      main,
+      $,
+      () => {
+        if (live || active || busy || machine?.pending) stop("Тест · управление сброшено");
+        else machine?.reset();
+      },
+      click,
+    );
     let padIssue = "";
     function readPad() {
       const pads = [...navigator.getGamepads()].filter((p) => p?.connected);
@@ -1006,6 +1250,8 @@
         focused() &&
         $("editor").hidden &&
         $("designer").hidden &&
+        $("appearance").hidden &&
+        !main.classList.contains("dragging") &&
         !main.classList.contains("mini") &&
         !document.querySelector("dialog[open]") &&
         !document.activeElement?.matches(
@@ -1335,6 +1581,7 @@
           else if (focused() && pad.buttons.some((b) => b.pressed))
             status("Выйдите из поля ввода или диалога");
         } else machine.step(now, pad.buttons);
+        main.classList.toggle("attention", Boolean(machine?.pending || busy || now < cooldown));
       } catch {
         stop("Нет доступа к Gamepad API или форме");
       }
@@ -1346,6 +1593,7 @@
     return () => {
       disposed = true;
       stop();
+      disposeView();
       for (const [target, type, fn] of events) target.removeEventListener(type, fn, true);
       host.remove();
     };

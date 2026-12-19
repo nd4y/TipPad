@@ -293,19 +293,23 @@ async function browserTest() {
         ? route.fulfill({ contentType: "text/html", body: html })
         : route.abort(),
     );
-    await page.goto("https://fixture.invalid/sample_room/");
-    await page.evaluate(() => {
+    const fixture = ({ version, storage }) => {
       const orig = Element.prototype.attachShadow;
       Element.prototype.attachShadow = function () {
         return orig.call(this, { mode: "open" });
       };
       window.sent = [];
-      window.GM_getValue = (k, d) =>
-        structuredClone((k === "roomProfiles.v1" ? window.saved : window.labels) ?? d);
+      window.GM_info = { script: { version } };
+      Object.assign(window, storage);
+      const fields = {
+        "roomProfiles.v1": "saved",
+        "buttonLayout.v1": "labels",
+        "panelView.v1": "panelView",
+      };
+      window.GM_getValue = (k, d) => structuredClone(window[fields[k]] ?? d);
       window.GM_setValue = (k, v) => {
-        if (k === "roomProfiles.v1") window.saved = structuredClone(v);
-        else if (k === "buttonLayout.v1") window.labels = v;
-        else throw Error("Unknown storage key");
+        if (!Object.hasOwn(fields, k)) throw Error("Unknown storage key");
+        window[fields[k]] = structuredClone(v);
       };
       // The test page serves only the inline fixture.
       window.confirm = () => true;
@@ -336,9 +340,13 @@ async function browserTest() {
             value: +down.includes(i),
           })),
         }));
-    });
-    await page.evaluate((v) => (window.GM_info = { script: { version: v } }), version);
-    await page.addScriptTag({ content: src });
+    };
+    const openFixture = async (storage = {}) => {
+      await page.goto("https://fixture.invalid/sample_room/");
+      await page.evaluate(fixture, { version, storage });
+      await page.addScriptTag({ content: src });
+    };
+    await openFixture();
     const status = () => page.locator("#status").innerText();
     const sent = () => page.evaluate(() => window.sent);
     const key = async (ids, ms = 120) => {
@@ -392,6 +400,7 @@ async function browserTest() {
     );
     assert.deepEqual(await sent(), []);
     await page.click("#updates summary");
+    await panelBrowser({ page, arm, tap, sent, openFixture });
     await layoutBrowser({ page, key, tap, arm, sent, status, shot });
     await page.click("#settings");
     assert.equal(await page.locator(".entry").count(), 12);
@@ -540,6 +549,148 @@ async function browserTest() {
   } finally {
     await browser.close();
   }
+}
+
+async function panelBrowser({ page, arm, tap, sent, openFixture }) {
+  const main = page.locator("main");
+  const grip = page.locator("#grip");
+  const view = () => page.evaluate(() => window.panelView);
+  const practice = async () => assert.equal(await page.textContent("#mode"), "ТЕСТ");
+  const box = async () => {
+    // Let resize observers position the panel before measuring the rendered, scaled box.
+    await main.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    const b = await main.boundingBox();
+    const { width, height } = page.viewportSize();
+    assert(
+      b.x >= -1 && b.y >= -1 && b.x + b.width <= width + 1 && b.y + b.height <= height + 1,
+      JSON.stringify({ b, width, height }),
+    );
+    return b;
+  };
+  const corner = async (id) => {
+    const b = await box();
+    const { width, height } = page.viewportSize();
+    assert((id[0] === "t" ? b.y : height - b.y - b.height) < 30, id);
+    assert((id[1] === "l" ? b.x : width - b.x - b.width) < 30, id);
+  };
+  const opacity = async (expected) => {
+    const actual = await main.evaluate(async (el) => {
+      await Promise.all(el.getAnimations().map((animation) => animation.finished));
+      return Number(getComputedStyle(el).opacity);
+    });
+    assert.equal(actual, expected);
+  };
+  const leave = async () => {
+    await page.mouse.move(1, 1);
+    await main.evaluate((el) => el.getRootNode().activeElement?.blur());
+  };
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 1150, height: 1100 });
+  await corner("bl");
+  await arm();
+  const start = await box();
+  const handle = await grip.boundingBox();
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 180, y - 110, { steps: 6 });
+  await page.mouse.up();
+  await practice();
+  const moved = await box();
+  assert(moved.x > start.x + 150 && moved.y < start.y - 80);
+  await arm();
+  await grip.press("ArrowRight");
+  await practice();
+  assert((await box()).x > moved.x);
+  const position = await view();
+  assert(position.x > 0 && position.x < 1 && position.y > 0 && position.y < 1);
+
+  await arm();
+  await page.click("#view");
+  await practice();
+  assert(await page.isVisible("#appearance"));
+  for (const [selector, min, max] of [
+    ["#scale", 70, 130],
+    ["#opacity", 20, 100],
+  ]) {
+    const slider = page.locator(selector);
+    const bounds = await slider.evaluate((el) => [el.type, +el.min, +el.max, +el.step]);
+    assert.deepEqual(bounds, ["range", min, max, 5]);
+  }
+  await page.press("#scale", "End");
+  await page.press("#opacity", "Home");
+  await page.press("#opacity", "ArrowRight");
+  for (const id of ["tl", "bl", "br", "tr"]) {
+    await page.click('[data-corner="' + id + '"]');
+    await corner(id);
+  }
+  await page.click("#doneView");
+  assert(Math.abs((await box()).width - start.width * 1.3) < 2);
+  await leave();
+  await opacity(0.25);
+  await grip.hover();
+  await opacity(1);
+  await grip.focus();
+  await page.mouse.move(1, 1);
+  await opacity(1);
+  await arm();
+  await leave();
+  await tap(2);
+  assert.match(await page.innerText("#status"), /20 ток/);
+  await opacity(1);
+  await page.click("#compact");
+  assert.equal(await page.textContent("#mode"), "ТОКЕНЫ");
+  assert(await page.isHidden("#grid"));
+  await page.click("#collapse");
+  await practice();
+  assert(await page.isVisible("main.mini"));
+  assert.deepEqual(await sent(), []);
+  const storage = await page.evaluate(() => ({ saved, labels: window.labels, panelView }));
+  assert.deepEqual(storage.panelView, {
+    x: 1,
+    y: 0,
+    scale: 130,
+    opacity: 25,
+    compact: true,
+    collapsed: true,
+  });
+  await openFixture(storage);
+  await page.waitForSelector("main.mini", { timeout: 3000 });
+  await corner("tr");
+  await page.click("#collapse");
+  await practice();
+  assert(await page.isHidden("#grid"));
+  await page.click("#compact");
+  assert(await page.isVisible("#grid"));
+  await leave();
+  await opacity(0.25);
+  await page.setViewportSize({ width: 320, height: 560 });
+  await corner("tr");
+  assert(await main.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.setViewportSize(viewport);
+  await corner("tr");
+  assert(Math.abs((await box()).width - start.width * 1.3) < 2);
+  await page.click("#view");
+  await page.click("#resetView");
+  if (await page.isVisible("#doneView")) await page.click("#doneView");
+  assert.deepEqual(await view(), {
+    x: 0,
+    y: 1,
+    scale: 100,
+    opacity: 100,
+    compact: false,
+    collapsed: false,
+  });
+  await corner("bl");
+  assert(Math.abs((await box()).width - start.width) < 2);
+  await leave();
+  await opacity(1);
+  await practice();
+  assert.deepEqual(await sent(), []);
+  console.log("Panel movement, visibility, persistence, resize and disarming passed");
 }
 
 async function updateBrowser(page) {
