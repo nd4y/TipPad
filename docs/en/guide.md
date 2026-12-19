@@ -35,6 +35,10 @@ Drag the dotted header to move the panel. To move it with the keyboard, press Ta
 
 **Мини** (Compact) switches to a smaller layout and keeps the current sending mode. Select **Все** (All) to restore the full layout. Press the minus button to collapse the panel to a small, movable TipPad button. Press **+** to expand it.
 
+To collapse or expand the panel with either hand, **press and release the same stick twice** (LS or RS on Xbox, L3 or R3 on PlayStation). Each press lasts 30-300 ms. Wait 50-450 ms between the first release and the second press. Leave all other buttons released. You can use either stick to expand the panel, even if you used the other one to collapse it.
+
+The double-click works without a room profile. It is disabled while you edit, while a dialog is open or while a sequence is active. Holding a stick for 0.8 seconds still switches between **Одиночные** (Single tips) and **Серии** (Sequences).
+
 **Live sending turns off if you drag the panel, open its appearance settings or collapse it.** It stays off when you close the settings or expand the panel. To enable it again, select **Включить отправку** and confirm.
 
 Violentmonkey remembers the position, scale, idle opacity and whether the panel is compact or collapsed. These settings apply to all rooms. The offline demo keeps them until you reload the page.
@@ -44,6 +48,18 @@ Violentmonkey remembers the position, scale, idle opacity and whether the panel 
 The script starts in practice mode and checks the visible room name against the URL. If either is missing, the panel may stay hidden. Open the standard split chat layout. In a new room select **Профили** and duplicate the sample profile. Check the recipient and edit the threshold. Set a slot to 0 to disable it. A threshold of 0 requires confirmation for every nonzero action.
 
 Violentmonkey stores room names, amounts, labels, thresholds and patterns with this script. Deleting a profile removes its entry from script storage. The practice template is reserved. Demo edits only last until you reload the local page.
+
+## Transfer settings
+
+![Preview of a local YAML file with a practice profile](../images/transfer.png)
+
+In the full panel, select **Импорт / экспорт** (Import / export) to open **Перенос настроек** (Transfer settings). The file contains room names and amounts. Keep it private and use only synthetic data in bug reports. The file cannot enable live sending.
+
+1. **Back up your current settings before importing.** Select **Экспорт YAML** (Export YAML) to download a local file with all saved room profiles, amounts, confirmation thresholds, intervals and sequences, plus the controller layout and panel appearance.
+2. Select **Выбрать YAML** (Choose YAML). Choose a UTF-8 `.yaml` or `.yml` file up to 1 MiB. If you edit a copy, follow the exported format. TipPad supports a subset of YAML with fields and block lists indented by two spaces per level. Tags and aliases are unsupported.
+3. Review the preview. If the file changes a profile for an existing room, check the box to allow replacement only after verifying the changes.
+4. Select **Импортировать** (Import). TipPad adds new profiles, replaces approved profiles and updates only the settings included in the file. Other rooms keep their profiles.
+5. Check **ТЕСТ**, the recipient, amounts and thresholds. Reload other open room tabs so they use the new settings. In the offline demo, imported settings last until you reload the page.
 
 ## Send one tip
 
