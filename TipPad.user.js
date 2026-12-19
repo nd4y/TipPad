@@ -3,9 +3,9 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.3.0-beta.1
-// @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js
-// @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js
+// @version      1.3.0
+// @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
+// @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Одиночные чаевые и настраиваемые серии для любой руки. При запуске включён тест.
 // @match        https://chaturbate.com/*
 // @match        https://*.chaturbate.com/*
