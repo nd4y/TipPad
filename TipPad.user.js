@@ -655,17 +655,11 @@
       $("patternKey").textContent = layout.keys[editingSlot] + " · " + name;
     }
     for (const button of controls) {
-      // Abort before pointer release, even during form preparation. Keyboard clicks also disarm.
-      const disarm = () => {
+      // Stopping a run moves the panel. Apply the choice before the pointer leaves the button.
+      const applyChoice = (e) => {
+        if (!e.isTrusted || disposed || room() !== name) return;
         if (!stoppedRun || live || active) stop("Тест · отпустите кнопки геймпада");
         else machine?.reset();
-      };
-      button.addEventListener("pointerdown", (e) => {
-        if (e.isTrusted) disarm();
-      });
-      button.addEventListener("click", (e) => {
-        if (!e.isTrusted || disposed || room() !== name) return;
-        disarm();
         choice = preference(button.dataset.layout);
         layout = chooseLayout(choice, readPad()?.id);
         refreshLabels();
@@ -674,6 +668,12 @@
         } catch {
           if (!stoppedRun) status("Обозначения выбраны только для этой вкладки");
         }
+      };
+      button.addEventListener("pointerdown", (e) => {
+        if (e.isPrimary && e.button === 0) applyChoice(e);
+      });
+      button.addEventListener("click", (e) => {
+        if (e.detail === 0) applyChoice(e); // keyboard and assistive activation
       });
     }
     function selectMode(next) {
