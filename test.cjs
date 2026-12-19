@@ -1,0 +1,641 @@
+// Offline tests. No account, controller, extension or remote website needed.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const src = fs.readFileSync(path.join(__dirname, "TipPad.user.js"), "utf8");
+const core = vm.runInNewContext(
+  src.slice(0, src.indexOf("const demo =")) +
+    "return {controller,original,valid,plan,examples,patternsFor}; })();",
+);
+const amounts = [2, 5, 20, 25, 3, 6, 9, 12, 10, 30, 40, 60];
+assert.deepEqual(
+  Array.from(core.original, (row) => row[0]),
+  amounts,
+);
+assert.deepEqual(
+  Array.from(core.original, (row) => row[2]),
+  Array(12).fill(0),
+);
+assert(!core.valid({ limit: -1, slots: core.original }));
+assert(!core.valid({ limit: 0, slots: [] }));
+const base = { limit: 15, slots: core.original };
+const repeating = { name: "Pulse", line: "2@1; 5; 9@20", seconds: 5, repeat: 2 };
+const plan = core.plan(repeating);
+assert.equal(plan.amount, 32);
+assert.equal(plan.duration, 32);
+assert.deepEqual(
+  Array.from(plan.steps, (step) => [step.amount, step.wait]),
+  [
+    [2, 1],
+    [5, 5],
+    [9, 20],
+    [2, 1],
+    [5, 5],
+    [9, 20],
+  ],
+);
+assert.equal(core.plan({ ...repeating, line: "2", repeat: 100 }).amount, 200);
+assert(core.valid(base));
+assert(core.valid({ ...base, patterns: core.examples }));
+assert(core.valid({ ...base, patterns: [null, null, null, null] }));
+assert(!core.valid({ ...base, patterns: [null] }));
+assert(!core.valid({ ...base, patterns: [null, null, null, { ...repeating, repeat: 0 }] }));
+assert.equal(core.patternsFor(base, "demo_room").length, 4);
+assert(core.patternsFor(base, "other").every((x) => x === null));
+for (const change of [
+  { line: "" },
+  { line: "1;2;" },
+  { line: "3@0" },
+  { line: "2@3601" },
+  { line: "1.2" },
+  { line: "0" },
+  { line: "-1" },
+  { line: "1,2" },
+  { line: "3e2" },
+  { line: "5@5@5" },
+  { line: "1000000" },
+  { seconds: 0 },
+  { seconds: 1.2 },
+  { seconds: 3601 },
+  { repeat: 34 },
+  { repeat: 0 },
+  { repeat: 1.5 },
+  { name: " " },
+])
+  assert.throws(() => core.plan({ ...repeating, ...change }));
+function sim(limit = 15, plans = null) {
+  let time = 0;
+  const tips = [];
+  const pad = core.controller(
+    { limit, slots: core.original, plans },
+    (t) => tips.push(t.amount),
+    () => {},
+  );
+  function tick(ms, ...ids) {
+    for (let dt = 0; dt < ms; dt += 20) {
+      time += 20;
+      pad.step(
+        time,
+        Array.from({ length: 17 }, (_, i) => ({
+          value: +ids.includes(i),
+          pressed: ids.includes(i),
+        })),
+      );
+    }
+  }
+  tick(200);
+  return {
+    tick,
+    tips,
+    pad,
+    jump: () => {
+      time += 500;
+    },
+  };
+}
+let count = 0;
+for (const [buttons, bumper] of [
+  [[13, 15, 14, 12], 4],
+  [[0, 1, 2, 3], 5],
+]) {
+  for (let i = 0; i < 12; i++) {
+    for (const limit of [0, 15, amounts[i], amounts[i] - 1]) {
+      const { tick, tips } = sim(limit);
+      const mod = i >= 8 ? [bumper + 2] : i >= 4 ? [bumper] : [];
+      tick(80, ...mod);
+      tick(140, ...mod, buttons[i % 4]);
+      tick(80, ...mod);
+      tick(280);
+      if (amounts[i] > limit) {
+        assert.deepEqual(tips, []);
+        tick(140, bumper);
+        tick(120);
+        tick(980, bumper);
+        assert.deepEqual(tips, []);
+        tick(1500, bumper);
+      }
+      assert.deepEqual(tips, [amounts[i]]);
+      count++;
+    }
+  }
+}
+for (const action of [
+  (t) => t(5000, 4),
+  (t) => {
+    t(100, 5);
+    t(100);
+    t(1600, 4);
+  },
+  (t) => {
+    t(100, 4);
+    t(100);
+    t(100, 4);
+  },
+  (t) => {
+    t(100, 4);
+    t(2000);
+    t(1200, 4);
+  },
+  (t) => {
+    t(7200);
+    t(100, 4);
+    t(100);
+    t(1200, 4);
+  },
+  (t) => {
+    t(100, 4);
+    t(100);
+    t(800, 4);
+    t(500, 4, 2);
+  },
+  (t, p) => {
+    t(100, 5);
+    t(100);
+    t(700, 5);
+    p.pad.reset();
+    t(500, 5);
+  },
+  (t, p) => {
+    t(100, 5);
+    t(100);
+    t(700, 5);
+    p.jump();
+    t(500, 5);
+  },
+]) {
+  const p = sim();
+  p.tick(100, 2);
+  p.tick(300);
+  action(p.tick, p);
+  assert.deepEqual(p.tips, []);
+  count++;
+}
+for (const ids of [[0, 1], [12, 15], [4, 1], [6, 5, 12], [0, 4], [8], [16]]) {
+  const p = sim(9999);
+  p.tick(100, ...ids);
+  p.tick(400);
+  assert.deepEqual(p.tips, []);
+  count++;
+}
+const p = sim();
+p.tick(3600, 0);
+p.tick(500);
+assert.deepEqual(p.tips, []);
+console.log("Controller checks passed:", count + 1);
+for (const [button, bumper] of [
+  [13, 4],
+  [0, 5],
+]) {
+  for (const limit of [0, 3, 4, 15]) {
+    const ticket = core.plan({ line: "2", name: "Two", seconds: 1, repeat: 2 });
+    const { tick, tips } = sim(limit, [ticket, null, null, null]);
+    tick(100, button);
+    tick(300);
+    if (limit < 4) {
+      assert.deepEqual(tips, []);
+      tick(140, bumper);
+      tick(140);
+      tick(1200, bumper);
+    }
+    assert.deepEqual(tips, [4]);
+  }
+}
+console.log("Pattern syntax, limits, v1.0 profiles and total threshold passed");
+if (process.argv.includes("--browser"))
+  browserTest().catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  });
+async function browserTest() {
+  const { chromium } = require("playwright");
+  const browser = await chromium.launch({
+    executablePath: process.env.TIPPAD_BROWSER,
+    headless: true,
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1050, height: 820 } });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const html = `<style>body{background:#565668}</style><span data-testid="roomSubject-roomName">sample_room</span>
+      <button id="sendTipButton">open</button><div id="SplitModeTipCallout" hidden>
+      <form><input name="tip_amount" type="number" min="1" value="10">
+      <textarea class="tipMessageInput"></textarea><div class="sendTip"><button type="submit">send</button></div></form></div>`;
+    await page.route("**/*", (route) =>
+      route.request().url() === "https://fixture.invalid/sample_room/"
+        ? route.fulfill({ contentType: "text/html", body: html })
+        : route.abort(),
+    );
+    await page.goto("https://fixture.invalid/sample_room/");
+    await page.evaluate(() => {
+      const orig = Element.prototype.attachShadow;
+      Element.prototype.attachShadow = function () {
+        return orig.call(this, { mode: "open" });
+      };
+      window.sent = [];
+      window.GM_getValue = (k, d) => (window.saved ? structuredClone(window.saved) : d);
+      window.GM_setValue = (k, v) => (window.saved = structuredClone(v));
+      // The test page serves only the inline fixture.
+      window.confirm = () => true;
+      const form = document.querySelector("form");
+      const field = form.querySelector("input");
+      document.querySelector("#sendTipButton").onclick = () => {
+        form.parentElement.hidden = false;
+        field.focus();
+      };
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        sent.push(field.value);
+        form.parentElement.hidden = true;
+      };
+      window.down = [];
+      window.pads = 1;
+      navigator.getGamepads = () =>
+        Array.from({ length: window.pads }, () => ({
+          index: 0,
+          id: "Mock",
+          connected: true,
+          mapping: "standard",
+          buttons: Array.from({ length: 17 }, (_, i) => ({
+            pressed: down.includes(i),
+            value: +down.includes(i),
+          })),
+        }));
+    });
+    await page.addScriptTag({ content: src });
+    const status = () => page.locator("#status").innerText();
+    const sent = () => page.evaluate(() => window.sent);
+    const key = async (ids, ms = 120) => {
+      await page.evaluate((ids) => (window.down = ids), ids);
+      await page.waitForTimeout(ms);
+    };
+    const arm = async () => {
+      await page.click("#arm");
+      await key([], 270);
+      assert.equal(await page.innerText("#mode"), "ТОКЕНЫ", await status());
+    };
+    const tap = async (i = 0) => {
+      await key([i]);
+      await key([], 350);
+    };
+    const shot = async (file) => {
+      if (process.env.TIPPAD_SHOTS)
+        await page
+          .locator("main")
+          .screenshot({ path: path.join(process.env.TIPPAD_SHOTS, file + ".png") });
+    };
+    await page.waitForSelector("#arm", { timeout: 2000 });
+    assert.equal(await page.locator("#arm").isDisabled(), true);
+    await page.click("#settings");
+    assert.equal(await page.inputValue("#list"), "demo_room");
+    await page.click("#copy");
+    assert.equal(await page.inputValue("#name"), "sample_room");
+    await page.click("#save");
+    assert.equal(await page.evaluate(() => saved[1][1].patterns.length), 4);
+    assert.deepEqual(await sent(), []);
+    await page.waitForFunction(
+      () =>
+        [...document.body.children].some((el) =>
+          el.shadowRoot?.getElementById("device").textContent.includes("готов"),
+        ),
+      null,
+      { timeout: 3000 },
+    );
+    await key([], 500);
+    await tap(1);
+    assert.match(await status(), /Тест · 5/);
+    assert.deepEqual(await sent(), []);
+    assert.equal(await page.locator("#grid span").count(), 12);
+    await shot("panel");
+    await page.click("#settings");
+    assert.equal(await page.locator(".entry").count(), 12);
+    await shot("editor");
+    await page.locator(".entry").last().scrollIntoViewIfNeeded();
+    assert(
+      await page
+        .locator(".entry")
+        .last()
+        .evaluate(
+          (el) =>
+            el.getBoundingClientRect().bottom <=
+            el.getRootNode().querySelector("footer").getBoundingClientRect().top + 1,
+        ),
+    );
+    await page.setViewportSize({ width: 320, height: 560 });
+    assert(await page.locator("main").evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await page.click("#copy");
+    await page.fill("#name", "test_room");
+    await page.fill("#limit", "0");
+    await page.locator(".entry input[type=number]").first().fill("23");
+    await page.click("#save");
+    assert.deepEqual(
+      await page.evaluate(() => saved.map(([name, p]) => [name, p.limit, p.slots[0][0]])),
+      [
+        ["demo_room", 15, 2],
+        ["sample_room", 15, 2],
+        ["test_room", 0, 23],
+      ],
+    );
+    await page.setViewportSize({ width: 1050, height: 820 });
+    await page.click("#probe");
+    await page.waitForTimeout(220);
+    assert.match(await status(), /Поля найдены/);
+    assert.deepEqual(await sent(), []);
+    const close = async () =>
+      page.evaluate(() => (document.querySelector("form").parentElement.hidden = true));
+    await close();
+    await arm();
+    await tap(1);
+    assert.deepEqual(await sent(), ["5"]);
+    await key([], 1100);
+    await tap(2);
+    assert.match(await status(), /20 ток/);
+    await shot("confirm");
+    await page.click("#compact");
+    await shot("mini");
+    await key([5]);
+    await key([]);
+    await key([5], 1400);
+    await key([], 300);
+    assert.deepEqual(await sent(), ["5", "20"]);
+    await page.click("#compact");
+    await key([], 1000);
+    await tap(12);
+    await page.keyboard.press("Escape");
+    await key([4]);
+    await key([]);
+    await key([4], 1200);
+    await key([], 300);
+    assert.deepEqual(await sent(), ["5", "20"]);
+    await arm();
+    await tap(12);
+    await page.evaluate(() => (window.pads = 0));
+    await key([], 100);
+    assert.equal(await page.innerText("#mode"), "ТЕСТ");
+    await page.evaluate(() => (window.pads = 1));
+    await key([], 300);
+    await arm();
+    await tap(12);
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await key([], 200);
+    assert.equal(await page.innerText("#mode"), "ТЕСТ");
+    await arm();
+    await page.evaluate(() => (document.querySelector("textarea").value = "draft"));
+    await tap();
+    assert.equal(await page.innerText("#mode"), "ТЕСТ", await status());
+    await close();
+    await page.evaluate(() => (document.querySelector("textarea").value = ""));
+    for (const type of ["cancel", "switch", "edit", "submit"]) {
+      await arm();
+      await page.evaluate((type) => {
+        const input = document.querySelector("form input");
+        input.addEventListener(
+          "input",
+          () => {
+            if (type === "cancel") window.dispatchEvent(new Event("blur"));
+            if (type === "switch") document.querySelector("[data-testid]").textContent = "wrong";
+            if (type === "edit") input.value = "46";
+            if (type === "submit")
+              input.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          },
+          { once: true },
+        );
+      }, type);
+      await tap();
+      await key([], 150);
+      if (type !== "submit")
+        assert.equal(await page.inputValue("form input"), type === "edit" ? "46" : "", type);
+      await close();
+      await page.evaluate(
+        () => (document.querySelector("[data-testid]").textContent = "sample_room"),
+      );
+      assert.equal(await page.innerText("#mode"), "ТЕСТ");
+    }
+    assert.deepEqual(await sent(), ["5", "20", "2"]); // last submit was explicitly simulated above
+    await page.evaluate(() => {
+      history.pushState(null, "", "/test_room/");
+      document.querySelector("[data-testid]").textContent = "test_room";
+    });
+    await key([], 750);
+    assert.match(await page.innerText("#summary"), /Все суммы/);
+    await tap();
+    assert.match(await status(), /23 ток/);
+    await patternBrowser({ page, key, tap, arm, shot, sent, status });
+    await page.addInitScript(() => {
+      const orig = Element.prototype.attachShadow;
+      Element.prototype.attachShadow = function () {
+        return orig.call(this, { mode: "open" });
+      };
+    });
+    await page.unrouteAll();
+    await page.route("**/*", (route) =>
+      route.request().url().startsWith("file:") ? route.continue() : route.abort(),
+    );
+    await page.goto(require("node:url").pathToFileURL(path.join(__dirname, "demo.html")).href);
+    await page.waitForSelector("#grid", { timeout: 3000 });
+    assert.equal(await page.locator("#arm").isVisible(), false);
+    assert.equal(await page.locator("#probe").isVisible(), false);
+    assert.equal(await page.locator("#grid span").count(), 12);
+    await page.click("#seriesTab");
+    assert.equal(await page.locator(".card").count(), 4);
+    assert.deepEqual(errors, []);
+    console.log("Offline browser checks passed:", browser.version());
+  } finally {
+    await browser.close();
+  }
+}
+
+async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
+  page.setDefaultTimeout(4000);
+  await page.evaluate(() => {
+    history.pushState(null, "", "/sample_room/");
+    document.querySelector("[data-testid]").textContent = "sample_room";
+    const balance = document.createElement("span");
+    balance.dataset.testid = "header-token-balance";
+    document.body.append(balance);
+    window.setBalance = (n) => {
+      balance.textContent = String(n);
+    };
+    setBalance("1,000 tokens");
+    window.behavior = "ok";
+    window.sent = [];
+    window.times = [];
+    const form = document.querySelector("form");
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const value = form.querySelector("input").value;
+      sent.push(value);
+      times.push(performance.now());
+      if (behavior !== "open") form.parentElement.hidden = true;
+      if (behavior !== "stall")
+        setBalance(
+          Number(balance.textContent.replace(/\D/g, "")) -
+            Number(value) -
+            (behavior === "extra" ? 1 : 0),
+        );
+    };
+    // Simulate an existing v1.0 storage entry.
+    delete saved[0][1].patterns;
+  });
+  await key([], 900);
+  await key([10], 1000);
+  await key([], 300);
+  assert.equal(await page.getAttribute("#seriesTab", "aria-pressed"), "true");
+  await shot("series");
+  await page.locator(".card").nth(1).click();
+  await shot("staircase");
+  assert.match(await page.innerText("#cost"), /17 ток. · с подтверждением/);
+  await page.click("#discard");
+  await key([], 350);
+  await key([11], 1000);
+  await key([], 250);
+  assert.equal(await page.getAttribute("#singleTab", "aria-pressed"), "true");
+  await page.click("#seriesTab");
+  await page.locator(".card").first().click();
+  await page.fill("#patternName", "Проверка");
+  await page.fill("#steps", "2;3@2");
+  await page.fill("#cycles", "2");
+  assert.match(await page.innerText("#cost"), /10 ток. · без/);
+  assert.match(await page.innerText("#length"), /4 · .*4 с/);
+  await shot("designer");
+  await page.setViewportSize({ width: 320, height: 560 });
+  assert(await page.locator("main").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.fill("#cycles", "51");
+  assert(await page.isDisabled("#store"));
+  await page.fill("#cycles", "1");
+  await page.fill("#steps", "2;3;4");
+  await page.click("#store");
+  await page.setViewportSize({ width: 1050, height: 820 });
+  assert.equal(await page.evaluate(() => saved[1][1].patterns[0].line), "2;3;4");
+  await page.click("#settings");
+  await page.click("#save");
+  assert.equal(await page.evaluate(() => saved[1][1].patterns[0].line), "2;3;4");
+  assert.equal(await page.evaluate(() => saved[2][1].slots[0][0]), 23);
+  await page.locator(".card").last().click();
+  await page.click("#erase");
+  assert.equal(await page.evaluate(() => saved[1][1].patterns[3]), null);
+  await key([], 300);
+  await tap(3);
+  assert.match(await status(), /отключена/);
+  await page.locator(".card").nth(1).click();
+  await page.fill("#steps", "8;8");
+  await page.fill("#spacing", "1");
+  assert.match(await page.innerText("#cost"), /16 ток. · с подтверждением/);
+  await page.click("#store");
+  await key([], 300);
+  await tap(13);
+  await page.click("#freeze");
+  await key([], 1200);
+  assert.match(await status(), /Пауза/);
+  await shot("paused");
+  await page.click("#freeze");
+  await key([], 2800);
+  assert.match(await status(), /Тест завершён/);
+  assert.deepEqual(await sent(), []);
+  await key([], 1000);
+  await arm();
+  await tap(0);
+  assert.deepEqual(await sent(), ["2"]);
+  await key([5]);
+  await key([], 1300);
+  assert.deepEqual(await sent(), ["2"]);
+  await key([4]);
+  await key([], 3100);
+  assert.deepEqual(await sent(), ["2", "3", "4"]);
+  assert(await page.evaluate(() => times.every((t, i) => !i || t - times[i - 1] >= 1000)));
+  await key([], 900);
+  await tap(15);
+  assert.match(await status(), /16 ток/);
+  assert.equal((await sent()).length, 3);
+  await key([4]);
+  await key([]);
+  await key([4], 1250);
+  assert.equal((await sent()).length, 3, "wait for confirmation button release");
+  await key([], 470);
+  assert.equal((await sent()).length, 4);
+  await key([2]);
+  await key([], 1300);
+  assert.equal((await sent()).length, 4, "cancel between steps");
+  assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  console.log("Pattern UI, dry run, scheduling, pause and pad stop passed");
+  await page.evaluate(() => setBalance(8));
+  await arm();
+  await tap();
+  assert.match(await status(), /Недостаточно/);
+  assert.equal((await sent()).length, 4);
+  await page.evaluate(() => setBalance(500));
+  await arm();
+  await tap();
+  const halt = await page.locator("#halt").boundingBox();
+  await page.mouse.move(halt.x + 4, halt.y + 4);
+  await page.mouse.down();
+  await key([], 1100);
+  await page.mouse.up();
+  assert.equal((await sent()).length, 5);
+  await arm();
+  await tap();
+  await page.evaluate(() => (window.pads = 0));
+  await key([], 1200);
+  assert.equal((await sent()).length, 6);
+  await page.evaluate(() => (window.pads = 1));
+  await key([], 350);
+  await arm();
+  await tap();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await key([], 1200);
+  assert.equal((await sent()).length, 7);
+  await arm();
+  await tap();
+  await page.evaluate(() => (saved[1][1].limit = 4));
+  await key([], 1200);
+  assert.equal((await sent()).length, 8);
+  await page.evaluate(() => (saved[1][1].limit = 15));
+  for (const mode of ["extra", "stall", "open"]) {
+    await page.evaluate((b) => (window.behavior = b), mode);
+    const before = (await sent()).length;
+    await arm();
+    await tap();
+    await key([], mode === "extra" ? 1100 : 5350);
+    assert.equal((await sent()).length, before + 1, mode);
+    assert.equal(await page.innerText("#mode"), "ТЕСТ", mode);
+    assert.match(await status(), /баланса|подтверждения/);
+    await page.evaluate(() => (document.querySelector("form").parentElement.hidden = true));
+  }
+  await page.evaluate(() => (window.behavior = "stall"));
+  await arm();
+  await tap();
+  await key([4]);
+  await key([], 100);
+  assert.match(await status(), /Пауза · Проверяем баланс/);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await key([], 250);
+  assert.match(await status(), /проверьте последнее списание/);
+  await page.evaluate(() => (window.behavior = "ok"));
+  const previous = (await sent()).length;
+  await arm();
+  await tap(1);
+  await key([5]);
+  await key([]);
+  await key([5], 3400);
+  await key([], 300);
+  assert.match(await status(), /Кнопка не отпущена/);
+  assert.equal((await sent()).length, previous);
+  await arm();
+  await tap();
+  await page.evaluate(
+    () =>
+      (document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "another_room"),
+  );
+  await key([], 1200);
+  assert.equal((await sent()).length, previous + 1, "no continuation after receiver change");
+  assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  await page.evaluate(() => {
+    document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "sample_room";
+    setBalance("unknown");
+  });
+  await page.click("#arm");
+  assert.match(await status(), /Баланс не определён/);
+  assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  console.log("Balance checks, cancellation, changed settings, no retry and timeouts passed");
+}

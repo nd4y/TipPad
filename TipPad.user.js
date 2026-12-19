@@ -1,0 +1,1220 @@
+// ==UserScript==
+// @name         TipPad - Xbox для Chaturbate
+// @namespace    https://github.com/nd4y/TipPad
+// @version      1.1.1
+// @description  Одиночные чаевые и настраиваемые серии для любой руки. При запуске включён тест.
+// @match        https://chaturbate.com/*
+// @match        https://*.chaturbate.com/*
+// @noframes
+// @run-at       document-idle
+// @inject-into  content
+// @grant        GM_getValue
+// @grant        GM_setValue
+// ==/UserScript==
+
+(() => {
+  "use strict";
+  const keys = ["↓ A", "→ B", "← X", "↑ Y"];
+  const banks = ["Без модификатора", "LB или RB", "LT или RT"];
+  const original = [2, 5, 20, 25, 3, 6, 9, 12, 10, 30, 40, 60].map((amount) => [
+    amount,
+    "Пример " + amount,
+    0,
+  ]);
+  const starter = "demo_room";
+  const examples = [
+    { name: "Три по два", line: "2", seconds: 1, repeat: 3 },
+    { name: "Лесенка", line: "2@1;5@2;10", seconds: 2, repeat: 1 },
+    { name: "Волна", line: "1;3;5;3;1", seconds: 2, repeat: 1 },
+    { name: "Чередование", line: "3;7", seconds: 3, repeat: 2 },
+  ];
+  const whole = (value, max) => Number.isInteger(value) && value >= 1 && value <= max;
+  function plan(pattern) {
+    if (
+      !pattern ||
+      typeof pattern.name !== "string" ||
+      !pattern.name.trim() ||
+      pattern.name.length > 32 ||
+      typeof pattern.line !== "string" ||
+      pattern.line.length > 1400
+    )
+      throw Error("Введите название и последовательность");
+    const { name, line, seconds, repeat } = pattern;
+    if (!whole(seconds, 3600) || !whole(repeat, 100))
+      throw Error("Пауза от 1 до 3600 с, повторы от 1 до 100. Только целые числа.");
+    const parts = line.split(";");
+    if (parts.length * repeat > 100) throw Error("Не более 100 отправок за запуск");
+    const cycle = parts.map((part, i) => {
+      const match = part.trim().match(/^(\d{1,6})(?:\s*@\s*(\d{1,4}))?$/);
+      const amount = Number(match?.[1]);
+      const wait = match?.[2] === undefined ? seconds : Number(match[2]);
+      if (!whole(amount, 999999) || !whole(wait, 3600))
+        throw Error("Шаг " + (i + 1) + " · нужна сумма 1-999999 и пауза 1-3600 с");
+      return { amount, wait };
+    });
+    const steps = Array.from({ length: repeat }, () => cycle).flat();
+    const total = steps.reduce((sum, s) => sum + s.amount, 0);
+    const duration = steps.slice(0, -1).reduce((sum, s) => sum + s.wait, 0);
+    return { label: name, amount: total, steps, duration };
+  }
+  function validPatterns(items) {
+    if (items === undefined) return true; // Existing v1.0 profiles.
+    if (!Array.isArray(items) || items.length !== 4) return false;
+    try {
+      return items.every((item) => item === null || !!plan(item));
+    } catch {
+      return false;
+    }
+  }
+  const patternsFor = (p, key) =>
+    p.patterns ?? (key === starter ? examples : [null, null, null, null]);
+  const describe = (tip) =>
+    (tip.steps ? "Серия ×" + tip.steps.length + " · " : "") + tip.amount + " ток.";
+  const durationText = (s) => (s < 60 ? s + " с" : Math.floor(s / 60) + " мин " + (s % 60) + " с");
+  const roomOK = (name) => typeof name === "string" && /^[a-z0-9_]{1,50}$/.test(name);
+  const valid = (p) =>
+    p &&
+    Number.isSafeInteger(p.limit) &&
+    p.limit >= 0 &&
+    p.limit <= 999999 &&
+    validPatterns(p.patterns) &&
+    Array.isArray(p.slots) &&
+    p.slots.length === 12 &&
+    p.slots.every(
+      (row) =>
+        Array.isArray(row) &&
+        Number.isSafeInteger(row[0]) &&
+        row[0] >= 0 &&
+        row[0] <= 999999 &&
+        typeof row[1] === "string" &&
+        row[1].length <= 40 &&
+        Number.isInteger(row[2]) &&
+        row[2] >= 0 &&
+        row[2] <= 86400,
+    );
+
+  // Only a clean press and release selects a slot. A held control cannot re-arm.
+  function controller(profile, onTip, show, switchMode) {
+    const left = [13, 15, 14, 12],
+      right = [0, 1, 2, 3];
+    const other = [4, 5, 6, 7];
+    let phase = "blocked",
+      last = null,
+      since = 0,
+      neutral = null,
+      pending,
+      modifier,
+      button,
+      deadline;
+    function reset(message) {
+      pending = null;
+      last = null;
+      phase = "blocked";
+      neutral = null;
+      if (message) show(message);
+    }
+    function finish() {
+      const tip = pending;
+      const held = phase === "hold" ? button : null;
+      reset();
+      onTip(tip, held);
+    }
+    function step(now, buttons) {
+      const gap = last !== null && (now - last > 220 || now < last);
+      last = now;
+      if (gap) return reset("Пауза ввода. Отпустите кнопки");
+      const down = [];
+      for (let i = 0; i < buttons.length; i++) {
+        const b = buttons[i];
+        if (b.pressed || b.value > 0.12) down.push(i);
+      }
+      const n = down.length,
+        k = down[0];
+      const cancel = () => reset("Отменено · отпустите кнопки");
+      if (phase === "blocked") {
+        if (n) neutral = null;
+        else if (now - (neutral ??= now) >= 120) phase = "ready";
+        return;
+      }
+      if (pending && now >= deadline) return reset("Время вышло · отменено");
+      if (phase === "switch") {
+        if (n !== 1 || k !== button) return cancel();
+        if (now - since >= 800) {
+          reset();
+          switchMode();
+        }
+        return;
+      }
+      if (phase === "ready") {
+        if (!n) return;
+        if (switchMode && n === 1 && (k === 10 || k === 11)) {
+          phase = "switch";
+          button = k;
+          since = now;
+          return;
+        }
+        if (profile.plans && down.some((i) => other.includes(i))) return cancel();
+        const mods = down.filter((i) => other.includes(i));
+        if (mods.length > 1 || n - mods.length > 1) return cancel();
+        modifier = mods[0];
+        phase = "select";
+      }
+      if (phase === "select") {
+        const leftSide = modifier === 4 || modifier === 6;
+        const mod = modifier !== undefined;
+        if (mod && !down.includes(modifier)) return reset("Готово к выбору");
+        if (mod && n === 1) {
+          show(modifier < 6 ? "Группа LB / RB" : "Группа LT / RT");
+          return;
+        }
+        if (n !== (mod ? 2 : 1) || (modifier >= 6 && buttons[modifier].value < 0.8))
+          return cancel();
+        button = down.find((i) => i !== modifier);
+        const index = (left.includes(button) ? left : right).indexOf(button);
+        if (index < 0 || (mod && left.includes(button) !== leftSide)) return cancel();
+        const bank = mod ? (modifier < 6 ? 1 : 2) : 0;
+        const [amount, label] = profile.slots[bank * 4 + index];
+        pending = profile.plans ? profile.plans[index] : { amount, label };
+        if (!pending?.amount) return reset("Кнопка отключена");
+        phase = "release";
+        since = now;
+        deadline = now + 2500;
+        show(describe(pending) + " · отпустите кнопки");
+        return;
+      }
+      if (phase === "release") {
+        if (down.some((i) => i !== button && i !== modifier)) return cancel();
+        if (n) {
+          if (!down.includes(button)) phase = "releaseMod";
+          return;
+        }
+      }
+      if (phase === "releaseMod" || phase === "release") {
+        if (n) {
+          if (n !== 1 || k !== modifier) return cancel();
+          return;
+        }
+        if (now - since < 25) return cancel();
+        if (pending.amount <= profile.limit) return finish();
+        since = now;
+        deadline = now + 7000;
+        phase = "clear";
+      }
+      const prompt = (msg) =>
+        show(describe(pending) + " · " + msg, Math.ceil((deadline - now) / 1000));
+      if (phase === "clear") {
+        if (n) return cancel();
+        if (now - since < 180) return prompt("Отпустите кнопки");
+        phase = "tap";
+        return prompt("Коротко LB или RB, затем держите ту же кнопку 1 с");
+      }
+      if (phase === "tap") {
+        if (!n) return prompt("Коротко LB или RB, затем держите ту же кнопку 1 с");
+        if (n !== 1 || (k !== 4 && k !== 5)) return cancel();
+        button = k;
+        since = now;
+        phase = "tapped";
+      }
+      const name = button === 4 ? "LB" : "RB";
+      if (n && (n !== 1 || k !== button)) return cancel();
+      const elapsed = now - since;
+      if (phase === "tapped") {
+        if (elapsed > 400) return cancel();
+        if (n) return prompt("Отпустите " + name);
+        if (elapsed < 40) return cancel();
+        phase = "again";
+        since = now;
+        return prompt("Теперь зажмите " + name + " на 1 с");
+      }
+      if (phase === "again") {
+        if (elapsed > 900) return cancel();
+        if (!n) return;
+        if (elapsed < 65) return cancel();
+        since = now;
+        phase = "hold";
+        return prompt("Удерживайте " + name);
+      }
+      if (phase === "hold") {
+        if (!n) return cancel();
+        if (elapsed >= 1000) return finish();
+        prompt("Держите " + name + " · " + Math.floor(elapsed / 100) * 10 + "%");
+      }
+    }
+    return { step, reset };
+  }
+
+  const demo = location.protocol === "file:" && location.pathname.endsWith("/demo.html");
+  function room() {
+    if (demo) return starter;
+    return location.pathname.match(/^\/([a-z0-9_]{1,50})\/?$/i)?.[1].toLowerCase();
+  }
+  const visible = (el) =>
+    el.getClientRects().length &&
+    getComputedStyle(el).visibility === "visible" &&
+    (!el.checkVisibility ||
+      el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+  const all = (sel, root = document) => [...root.querySelectorAll(sel)].filter(visible);
+  function one(sel, root) {
+    const nodes = all(sel, root);
+    if (nodes.length !== 1) throw Error("Элемент формы не найден или неоднозначен");
+    return nodes[0];
+  }
+  function receiver(name) {
+    const nodes = [...document.querySelectorAll('[data-testid="roomSubject-roomName"]')];
+    return (
+      name === room() &&
+      nodes.some(visible) &&
+      nodes.every((el) => el.textContent.trim().toLowerCase() === name)
+    );
+  }
+  function balance() {
+    const fields = all('[data-testid="header-token-balance"]');
+    const values = fields.map((el) => {
+      const text = el.textContent.trim();
+      const match = text.match(/^(\d+|\d{1,3}(?:[,\s.]\d{3})+)\s*(?:tokens?|токен(?:ов|а|ы)?)?$/i);
+      return match ? Number(match[1].replace(/\D/g, "")) : NaN;
+    });
+    if (!Number.isSafeInteger(values[0]) || values.some((n) => n !== values[0]))
+      throw Error("Баланс не определён");
+    return values[0];
+  }
+  function inspectForm() {
+    const box = one("#SplitModeTipCallout");
+    const form = one("form", box);
+    const send = one(".sendTip button[type=submit]", form);
+    const fields = all("input, textarea, [contenteditable=true]", form).filter(
+      (el) => !["button", "submit", "checkbox", "radio", "hidden"].includes(el.type),
+    );
+    const candidates = fields.filter(
+      (el) =>
+        el instanceof HTMLInputElement &&
+        !el.closest(".tipMessageInput") &&
+        (el.type === "number" ||
+          el.matches("[name=tip_amount],[name=amount],.tipAmountInput,[inputmode=numeric]") ||
+          (el.type === "text" && /^\d+$/.test(el.value) && form.querySelector(".tipMessageInput"))),
+    );
+    if (candidates.length !== 1) throw Error("Поле суммы не определено");
+    const field = candidates[0];
+    if (
+      field.disabled ||
+      field.readOnly ||
+      field.form !== form ||
+      send.form !== form ||
+      fields.some((el) => el !== field && (el.value ?? el.textContent).trim())
+    )
+      throw Error("Проверьте поля формы и текст сообщения");
+    return { field, send, form };
+  }
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  async function useForm(amount, guard, onAttempt) {
+    if (location.protocol !== "https:") throw Error("Только тест");
+    guard();
+    if (all("#SplitModeTipCallout").length) throw Error("Сначала закройте открытую форму");
+    const opener = one("#sendTipButton");
+    if (opener.matches(":disabled,[aria-disabled=true],[type=submit]") || opener.closest("form"))
+      throw Error("Открытие формы недоступно");
+    const start = performance.now();
+    opener.click();
+    do {
+      await pause(50);
+      guard();
+      if (performance.now() - start > 1600) throw Error("Форма не открылась вовремя");
+    } while (!all("#SplitModeTipCallout form").length);
+    const { field, send, form } = inspectForm();
+    if (amount === null) return;
+    const value = String(amount);
+    let interrupted = false,
+      edited = false,
+      attempted = false;
+    const events = ["pointerdown", "keydown", "submit", "click", "input"];
+    const interrupt = (e) => {
+      if (e.type === "input" && !e.isTrusted) return;
+      if (e.type === "input" && e.target === field) edited = true;
+      interrupted = true;
+    };
+    const setValue = (text) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, text);
+      for (const type of ["input", "change"])
+        field.dispatchEvent(new Event(type, { bubbles: true }));
+    };
+    for (const type of events) window.addEventListener(type, interrupt, true);
+    try {
+      setValue(value);
+      await pause(100);
+      guard();
+      const current = inspectForm();
+      if (
+        current.field !== field ||
+        current.send !== send ||
+        current.form !== form ||
+        field.value !== value ||
+        !field.validity.valid ||
+        send.matches(":disabled,[aria-disabled=true]") ||
+        performance.now() - start > 2000 ||
+        interrupted
+      )
+        throw Error("Ввод прерван или сумма не принята");
+      guard();
+      attempted = true;
+      onAttempt?.();
+      send.click(); // Never retry, even if no acknowledgement is visible.
+    } finally {
+      for (const type of events) window.removeEventListener(type, interrupt, true);
+      if (!attempted && !edited && field.isConnected && field.value === value) setValue("");
+    }
+  }
+
+  function mount(name) {
+    const host = document.createElement("div");
+    host.style.cssText =
+      "position:fixed!important;bottom:14px!important;left:14px!important;z-index:2147483646!important;";
+    const root = host.attachShadow({ mode: "closed" });
+    document.body.append(host);
+    root.innerHTML = `
+      <style>
+        :host{all:initial;color-scheme:dark}
+        *{box-sizing:border-box}
+        [hidden]{display:none!important}
+        main{width:min(396px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;
+          font:14px/1.4 system-ui,sans-serif;color:#f7f5ff;background:#171720fa;border:1px solid #464456;
+          border-radius:16px;padding:14px;box-shadow:0 8px 34px #0007;overflow-wrap:anywhere}
+        header,.row,.actions{display:flex;align-items:center;gap:8px}
+        header{font-weight:750;font-size:16px}
+        header span{flex:1;font-size:12px;color:#d2cfe1}
+        strong{color:#d2adff}
+        small,p,label{font-size:13px;color:#c8c6d7}
+        p{margin:8px 0}
+        button,input,select{min-width:0;border:1px solid #535064;border-radius:8px;background:#282735;
+          color:inherit;padding:7px 9px;font:inherit;line-height:1.3}
+        button{cursor:pointer;font-weight:600}
+        button:hover{background:#413b57}
+        button:focus-visible,input:focus,select:focus{outline:2px solid #cc99ff;outline-offset:1px}
+        button:disabled{cursor:default;opacity:.55}
+        #mode{border-radius:6px;font:bold 11px system-ui;letter-spacing:.06em;padding:5px 7px;
+          color:#71e7ce;background:#14352f}
+        .live #mode,.live #arm{background:#702d23;color:#ffe0cd;border-color:#e99974}
+        #status{background:#262236;border-radius:10px;padding:10px;margin:10px 0;color:#efe4ff;
+          font-weight:600;font-size:14px;min-height:40px}
+        #grid{display:grid;grid-template-columns:1.5fr repeat(4,1fr);gap:4px;text-align:center;align-items:center}
+        #grid b{font-size:13px;color:#cbc7df}
+        #grid span{background:#232430;border-radius:6px;padding:6px 0;font-weight:700;font-variant-numeric:tabular-nums}
+        #grid .ask{color:#dfb8ff;background:#332644}
+        #grid .free{color:#90e6cc}
+        #grid .off{color:#9390a6}
+        .actions{margin-top:10px;flex-wrap:wrap}
+        .actions button{flex:auto}
+        #arm,#save{background:#633aa5;border-color:#946ad7}
+        .live #arm{font-weight:800}
+        #device{display:block;margin-top:8px}
+        .row>*{flex:1}
+        .entry{display:grid;grid-template-columns:38px 78px 1fr;gap:6px;align-items:center;margin:4px 0}
+        .entry input{width:100%;font-size:13px;padding:6px}
+        .entry b{font-size:13px}
+        h4{font-size:13px;margin:10px 0 4px;color:#d2adff}
+        #limit{width:90px}
+        #name{width:100%}
+        #editor{margin-top:10px}
+        #editor footer{background:#171720;padding:4px 0}
+        #entries{max-height:max(150px,calc(100dvh - 420px));overflow:auto;padding:0 5px 5px 3px;scrollbar-width:thin}
+        #entries h4:first-child{margin-top:0}
+        #compact{padding:5px 8px;font-size:12px}
+        .compact #panel>:is(#grid,#device,p,#options),.mini #compact{display:none}
+        .compact #status{margin-bottom:0}
+        .compact{padding:10px;width:min(345px,calc(100vw - 28px))}
+        .compact #arm{font-size:13px;padding:5px}
+        #error,#invalid{color:#ffad9b}
+        #tabs{background:#101018;border-radius:10px;padding:3px;gap:3px;margin-top:10px}
+        #tabs button{font-size:13px;border:1px solid transparent;background:transparent;color:#ccc8dd}
+        #tabs button[aria-pressed=true]{color:#f7f2ff;border-color:#785ba2;background:#3b2c54}
+        #patterns{display:grid;gap:6px}
+        .card{display:grid;grid-template-columns:40px 1fr auto;align-items:center;text-align:left;gap:8px;padding:9px 8px}
+        .card b{font-size:14px;color:#d5cbf0;text-align:center}
+        .card span{min-width:0;overflow-wrap:anywhere}
+        .card small{display:block;font-weight:400;font-size:12px}
+        .card i{font-style:normal;font-weight:700;color:#8ce4ce}
+        .card i.ask{color:#e5bbff}
+        #designer{margin-top:12px}
+        #designer input,#designer textarea{width:100%;display:block;margin-top:4px}
+        #designer textarea{resize:vertical;padding:9px;background:#242333;color:white;border:1px solid #645579;
+          border-radius:8px;font:15px/1.5 ui-monospace,monospace}
+        #designer h4{margin-top:4px}
+        #estimate{background:#242333;border-radius:10px;padding:12px;margin:12px 0 5px}
+        #estimate strong{font-size:18px}
+        #estimate small{display:block}
+        #flow{margin-top:8px;max-height:88px;overflow:auto;color:#d6d2e6;font-size:13px}
+        #store{background:#633aa5;border-color:#946ad7}
+        #halt{color:#ffe6dc;background:#782c20;border-color:#e58461}
+        #progress{width:100%;height:8px;accent-color:#ae85ff}
+        .running #panel>:not(#status,#run){display:none}
+        .compact #seriesHelp,.compact #patterns,.compact #singleHelp{display:none}
+        .compact #tabs button{font-size:12px;padding:4px 6px}
+        #collapse{font-size:16px;padding:4px 9px}
+        .mini{width:max-content;max-width:calc(100vw - 28px);padding:8px 10px}
+        .mini header span,.mini section{display:none}
+      </style>
+      <main>
+        <header>TipPad <em id="mode">ТЕСТ</em><span id="room"></span>
+          <button id="compact" aria-label="Переключить компактный вид">Мини</button>
+          <button id="collapse" title="Выключить и свернуть" aria-label="Свернуть или развернуть">−</button></header>
+        <section id="panel">
+          <small id="device"></small>
+          <div id="tabs" class="row" hidden>
+            <button id="singleTab" aria-pressed="true">Одиночные</button>
+            <button id="seriesTab" aria-pressed="false">Серии</button>
+          </div>
+          <div id="status" role="status" aria-live="polite"></div>
+          <div id="run" hidden>
+            <progress id="progress" aria-label="Выполнено шагов" max="1" value="0"></progress>
+            <p id="remaining"></p>
+            <div class="actions"><button id="freeze">Пауза</button><button id="halt">Стоп</button></div>
+            <p>LB или RB - пауза и продолжение. Любая другая кнопка или Esc - стоп.</p>
+          </div>
+          <div id="patterns" hidden></div>
+          <p id="seriesHelp" hidden>Нажмите строку для настройки. Запуск с геймпада по стрелке или букве. Порог действует на сумму всей серии.</p>
+          <div id="grid"></div>
+          <p id="summary"></p>
+          <p id="singleHelp">Слева используйте крестовину, справа - A/B/X/Y. Для второй и третьей строк сначала зажмите верхнюю кнопку или полностью выжмите курок на той же стороне.</p>
+          <p id="switchHelp">Удерживайте LS или RS 0,8 с для смены режима.</p>
+          <div class="actions" id="options"><button id="settings">Профили</button><button id="probe">Проверка формы</button></div>
+          <div class="actions"><button id="arm">Включить отправку</button></div>
+          <p id="safety">В тесте списаний нет. Esc отменяет выбор. Смена вкладки выключает отправку.</p>
+        </section>
+        <section id="designer" hidden>
+          <h4 id="patternKey"></h4>
+          <label>Название<input id="patternName" maxlength="32" autocomplete="off" placeholder="Моя серия"></label>
+          <p><label>Суммы по порядку<textarea id="steps" rows="2" maxlength="1400" placeholder="2;5;10" spellcheck="false"></textarea></label></p>
+          <p>Разделяйте суммы точкой с запятой. Для своей паузы после шага напишите <strong>5@2</strong> - 5 токенов, затем 2 секунды.</p>
+          <div class="row">
+            <label>Общая пауза, с<input id="spacing" type="number" min="1" max="3600"></label>
+            <label>Повторов списка<input id="cycles" type="number" min="1" max="100"></label>
+          </div>
+          <div id="estimate" aria-live="polite">
+            <strong id="cost"></strong><small id="length"></small>
+            <div id="flow"></div>
+          </div>
+          <p id="invalid" role="alert"></p>
+          <p>До 100 отправок. Паузы от 1 до 3600 с. Время ориентировочное. После последнего шага паузы нет.</p>
+          <div class="actions"><button id="discard">Назад</button><button id="erase">Отключить</button><button id="store">Сохранить</button></div>
+        </section>
+        <section id="editor" hidden>
+          <div class="row"><select id="list" aria-label="Профиль комнаты"></select><button id="copy">Создать копию</button></div>
+          <p><label>Имя комнаты<input id="name" maxlength="50" autocomplete="off"></label></p>
+          <label>Без подтверждения до <input type="number" min="0" max="999999" id="limit"> ток. включительно</label>
+          <p>0 в пороге - подтверждать всё. 0 в сумме отключает кнопку. В каждой строке слева крестовина, справа кнопка Xbox.</p>
+          <div id="entries"></div>
+          <footer><div id="error" role="alert"></div>
+          <div class="actions"><button id="back">Назад</button><button id="remove">Удалить</button><button id="save">Сохранить</button></div></footer>
+        </section>
+      </main>`;
+    const $ = (id) => root.getElementById(id);
+    const main = root.querySelector("main");
+    const storage = "roomProfiles.v1";
+    const load = () => {
+      const stored = GM_getValue(storage, null);
+      if (stored === null) return new Map([[starter, { limit: 15, slots: original }]]);
+      if (
+        !Array.isArray(stored) ||
+        stored.some((x) => !Array.isArray(x) || !roomOK(x[0]) || !valid(x[1]))
+      )
+        throw Error("Ошибка профилей. Отправка заблокирована");
+      const result = new Map(stored);
+      if (!result.has(starter)) result.set(starter, { limit: 15, slots: original });
+      return result;
+    };
+    let profiles,
+      profile,
+      machine,
+      padKey,
+      live = false,
+      busy = false,
+      epoch = 0,
+      lastFrame = 0;
+    let disposed = false,
+      cooldown = 0,
+      snapshot;
+    let series = false,
+      active = null,
+      editingSlot = 0,
+      stoppedRun = false;
+    const focused = () =>
+      !document.hidden && document.hasFocus() && room() === name && host.isConnected;
+    function status(message, sec) {
+      const text = message + (sec ? " · " + sec + " с" : "");
+      if ($("status").textContent !== text) $("status").textContent = text;
+    }
+    function stop(message) {
+      ++epoch;
+      live = false;
+      machine?.reset();
+      if (active) {
+        stoppedRun = true;
+        if (message)
+          message +=
+            " · шагов " +
+            active.done +
+            "/" +
+            active.tip.steps.length +
+            (active.awaiting ? " · проверьте последнее списание" : "");
+        active = null;
+        $("run").hidden = true;
+      }
+      main.classList.remove("live", "running");
+      $("mode").textContent = "ТЕСТ";
+      $("arm").textContent = "Включить отправку";
+      if (message) status(message);
+    }
+    function selectMode(next) {
+      if (!profile || busy || active) return;
+      series = next;
+      stoppedRun = false;
+      $("singleTab").setAttribute("aria-pressed", String(!series));
+      $("seriesTab").setAttribute("aria-pressed", String(series));
+      $("patterns").hidden = $("seriesHelp").hidden = !series;
+      $("grid").hidden = $("singleHelp").hidden = series;
+      const plans = series ? patternsFor(profile, name).map((item) => item && plan(item)) : null;
+      machine = controller({ ...profile, plans }, submit, status, () => selectMode(!series));
+      $("patterns").replaceChildren();
+      plans?.forEach((tip, i) => {
+        const card = document.createElement("button");
+        card.className = "card";
+        card.innerHTML = "<b></b><span></span><i></i>";
+        card.firstChild.textContent = keys[i];
+        const title = card.children[1];
+        title.textContent = tip ? tip.label : "Настроить серию";
+        if (tip) {
+          const small = document.createElement("small");
+          const preview = tip.steps
+            .slice(0, 5)
+            .map((s) => s.amount)
+            .join(" › ");
+          small.textContent =
+            preview +
+            (tip.steps.length > 5 ? " …" : "") +
+            " · " +
+            tip.steps.length +
+            " шт. · " +
+            durationText(tip.duration);
+          title.append(small);
+          card.lastChild.textContent = tip.amount + " ток.";
+          card.lastChild.classList.toggle("ask", tip.amount > profile.limit);
+        } else card.lastChild.textContent = "+";
+        card.onclick = (e) => {
+          if (e.isTrusted && !busy && !disposed && room() === name) design(i);
+        };
+        $("patterns").append(card);
+      });
+      status(
+        (live ? "ТОКЕНЫ" : "Тест") +
+          (series ? " · выберите серию на геймпаде" : " · одиночные чаевые"),
+      );
+    }
+    function render() {
+      stop();
+      profile = undefined;
+      machine = null;
+      $("room").textContent = name;
+      $("arm").disabled = $("probe").disabled = true;
+      $("grid").replaceChildren();
+      $("patterns").replaceChildren();
+      $("patterns").hidden =
+        $("seriesHelp").hidden =
+        $("tabs").hidden =
+        $("switchHelp").hidden =
+        $("singleHelp").hidden =
+          true;
+      $("summary").textContent = "";
+      try {
+        profiles = load();
+      } catch (e) {
+        status(e.message);
+        return;
+      }
+      profile = profiles.get(name);
+      if (!profile) {
+        status("Нет профиля для этой комнаты. Создайте копию в разделе «Профили».");
+        return;
+      }
+      $("tabs").hidden = $("switchHelp").hidden = false;
+      selectMode(series);
+      const cell = (tag, text, cls = "") => {
+        const node = document.createElement(tag);
+        node.textContent = text;
+        node.className = cls;
+        $("grid").append(node);
+        return node;
+      };
+      ["", ...keys].forEach((text) => cell("b", text));
+      profile.slots.forEach(([amount, label, seconds], i) => {
+        if (!(i % 4)) cell("b", ["Обычно", "LB / RB", "LT / RT"][i / 4]);
+        cell(
+          "span",
+          amount || "–",
+          !amount ? "off" : amount > profile.limit ? "ask" : "free",
+        ).title = label + (seconds ? " · " + seconds + " с" : "");
+      });
+      $("summary").textContent = profile.limit
+        ? "До " +
+          profile.limit +
+          " ток. включительно сразу. Фиолетовые суммы требуют подтверждения."
+        : "Все суммы требуют подтверждения.";
+      $("probe").disabled = false;
+      if (!series) status("Тест · нажмите кнопку геймпада");
+    }
+
+    function edit(key, copy = false) {
+      const p = profiles.get(key) || { limit: 0, slots: original };
+      $("error").textContent = "";
+      $("name").readOnly = !copy;
+      $("name").value = copy ? (profiles.has(name) ? "" : name) : key;
+      $("remove").disabled = copy || key === starter;
+      $("limit").value = p.limit;
+      $("entries").replaceChildren();
+      p.slots.forEach(([amount, label, seconds], i) => {
+        if (i % 4 === 0) {
+          const title = document.createElement("h4");
+          title.textContent = banks[i / 4];
+          $("entries").append(title);
+        }
+        const row = document.createElement("div");
+        row.className = "entry";
+        row.innerHTML = '<b></b><input type="number" min="0" max="999999"><input maxlength="40">';
+        row.firstChild.textContent = keys[i % 4];
+        const [num, desc] = row.querySelectorAll("input");
+        num.value = amount;
+        desc.value = label;
+        num.ariaLabel = banks[Math.floor(i / 4)] + " " + keys[i % 4] + ", токены";
+        desc.ariaLabel = "Название для " + num.ariaLabel;
+        desc.title = seconds ? "Интервал " + seconds + " с" : "";
+        $("entries").append(row);
+      });
+      main.scrollTop = 0;
+      $("entries").scrollTop = 0;
+    }
+    function closeEditor() {
+      $("editor").hidden = $("designer").hidden = true;
+      $("compact").hidden = $("collapse").hidden = false;
+      $("panel").hidden = false;
+      render();
+    }
+    function write(key, p) {
+      try {
+        const latest = load();
+        if (JSON.stringify([...latest]) !== JSON.stringify([...profiles]))
+          throw Error("Профили изменены в другой вкладке. Откройте настройки заново.");
+        if (p) latest.set(key, p);
+        else latest.delete(key);
+        GM_setValue(storage, [...latest]);
+        closeEditor();
+      } catch (e) {
+        $($("designer").hidden ? "error" : "invalid").textContent = e.message;
+      }
+    }
+    const click = (id, fn) =>
+      $(id).addEventListener("click", (e) => {
+        if (e.isTrusted && !disposed && room() === name) fn();
+      });
+    function design(i) {
+      stop();
+      editingSlot = i;
+      const item = patternsFor(profile, name)[i];
+      main.classList.remove("compact");
+      $("compact").textContent = "Мини";
+      $("panel").hidden = $("compact").hidden = $("collapse").hidden = true;
+      $("designer").hidden = false;
+      $("patternKey").textContent = keys[i] + " · " + name;
+      $("patternName").value = item?.name ?? "Серия " + (i + 1);
+      $("steps").value = item?.line ?? "";
+      $("spacing").value = item?.seconds ?? 1;
+      $("cycles").value = item?.repeat ?? 1;
+      $("erase").disabled = !item;
+      preview();
+      main.scrollTop = 0;
+    }
+    function preview() {
+      const pattern = {
+        name: $("patternName").value.trim(),
+        line: $("steps").value.trim(),
+        seconds: $("spacing").valueAsNumber,
+        repeat: $("cycles").valueAsNumber,
+      };
+      $("cost").textContent =
+        $("length").textContent =
+        $("flow").textContent =
+        $("invalid").textContent =
+          "";
+      try {
+        const tip = plan(pattern);
+        $("store").disabled = false;
+        $("cost").textContent =
+          tip.amount +
+          " ток. · " +
+          (tip.amount > profile.limit ? "с подтверждением" : "без подтверждения");
+        $("length").textContent =
+          "Отправок " + tip.steps.length + " · по таймеру " + durationText(tip.duration);
+        $("flow").textContent = tip.steps
+          .map((s, i) => s.amount + (i < tip.steps.length - 1 ? " → " + s.wait + " с → " : ""))
+          .join("");
+        return pattern;
+      } catch (e) {
+        $("store").disabled = true;
+        $("invalid").textContent = e.message;
+      }
+    }
+    function savePattern(item) {
+      const patterns = [...patternsFor(profile, name)];
+      patterns[editingSlot] = item;
+      write(name, { ...profile, patterns });
+    }
+    $("designer").addEventListener("input", preview);
+    click("discard", closeEditor);
+    click("store", () => {
+      const item = preview();
+      if (item) savePattern(item);
+    });
+    click("erase", () => {
+      if (confirm("Отключить эту серию?")) savePattern(null);
+    });
+    click("singleTab", () => selectMode(false));
+    click("seriesTab", () => selectMode(true));
+    click("settings", () => {
+      stop();
+      try {
+        profiles = load();
+      } catch (e) {
+        status(e.message);
+        return;
+      }
+      $("panel").hidden = true;
+      $("compact").hidden = $("collapse").hidden = true;
+      $("editor").hidden = false;
+      $("list").replaceChildren(...[...profiles.keys()].map((key) => new Option(key, key)));
+      $("list").value = profiles.has(name) ? name : starter;
+      edit($("list").value);
+    });
+    $("list").onchange = () => edit($("list").value);
+    click("copy", () => edit($("list").value, true));
+    click("back", closeEditor);
+    click("remove", () => {
+      const key = $("list").value;
+      if (key !== starter && confirm("Удалить профиль " + key + "?")) write(key, null);
+    });
+    click("save", () => {
+      const key = $("name").value.trim().toLowerCase();
+      const copy = !$("name").readOnly;
+      if (!roomOK(key) || (copy && profiles.has(key))) {
+        $("error").textContent = "Укажите уникальное имя комнаты из латинских букв, цифр и _.";
+        return;
+      }
+      const base = profiles.get($("list").value);
+      const slots = [...$("entries").children]
+        .filter((el) => el.matches(".entry"))
+        .map((row, i) => {
+          const [num, desc] = row.querySelectorAll("input");
+          const [old, label, seconds] = base.slots[i];
+          return [
+            num.valueAsNumber,
+            desc.value.trim(),
+            old === num.valueAsNumber && label === desc.value.trim() ? seconds : 0,
+          ];
+        });
+      const p = {
+        limit: $("limit").valueAsNumber,
+        slots,
+        patterns: patternsFor(base, $("list").value),
+      };
+      if (!valid(p)) {
+        $("error").textContent = "Нужны целые суммы и порог от 0 до 999999.";
+        return;
+      }
+      write(key, p);
+    });
+    click("compact", () => {
+      $("compact").textContent = main.classList.toggle("compact") ? "Все" : "Мини";
+    });
+    click("collapse", () => {
+      if (!$("editor").hidden) return;
+      stop("Тест · управление сброшено");
+      $("collapse").textContent = main.classList.toggle("mini") ? "+" : "−";
+    });
+    function readPad() {
+      const pads = [...navigator.getGamepads()].filter((p) => p?.connected);
+      if (pads.length !== 1 || pads[0].mapping !== "standard" || pads[0].buttons.length < 16)
+        return null;
+      return pads[0];
+    }
+    const identity = (pad) => pad && JSON.stringify([pad.index, pad.id, pad.buttons.length]);
+    function usable() {
+      return (
+        focused() &&
+        $("editor").hidden &&
+        $("designer").hidden &&
+        !main.classList.contains("mini") &&
+        !document.querySelector("dialog[open]") &&
+        !document.activeElement?.matches(
+          "input,textarea,select,[contenteditable]:not([contenteditable=false])",
+        )
+      );
+    }
+    function unchanged() {
+      return snapshot === JSON.stringify(load().get(name));
+    }
+    if (demo || name === starter) {
+      $("probe").hidden = $("arm").hidden = true;
+      $("safety").textContent = "Тренировка · отправка недоступна";
+    }
+    click("arm", () => {
+      if (demo || name === starter) return;
+      if (live) return stop("Отправка выключена");
+      if (
+        busy ||
+        !machine ||
+        !padKey ||
+        !focused() ||
+        !receiver(name) ||
+        all("#SplitModeTipCallout").length
+      )
+        return status("Проверьте комнату и геймпад. Закройте форму Tip.");
+      snapshot = JSON.stringify(profile);
+      if (!unchanged()) return render();
+      if (series) {
+        try {
+          balance();
+        } catch (e) {
+          return status(e.message + " · отправка серий недоступна");
+        }
+      }
+      const limit = profile.limit
+        ? "Сразу до " + profile.limit + " ток. включительно."
+        : "Каждая сумма требует подтверждения.";
+      if (
+        !confirm(
+          "Включить реальные чаевые для " +
+            name +
+            "?\n" +
+            limit +
+            "\nДля серий учитывается общая сумма. При смене вкладки отправка отключится.",
+        )
+      )
+        return;
+      if (!focused() || !receiver(name) || !padKey || identity(readPad()) !== padKey)
+        return stop("Проверьте комнату и контроллер");
+      ++epoch;
+      live = true;
+      stoppedRun = false;
+      machine.reset();
+      lastFrame = performance.now();
+      main.classList.add("live");
+      $("mode").textContent = "ТОКЕНЫ";
+      $("arm").textContent = "Выключить отправку";
+      status("Реальные чаевые · " + name);
+    });
+    function pauseSeries() {
+      const run = active;
+      if (!run) return;
+      if (run.sending) return stop("Шаг отменён до отправки");
+      const now = performance.now();
+      if (run.paused) {
+        run.due = now + Math.max(500, run.left);
+        run.paused = false;
+      } else {
+        run.paused = true;
+        run.left = Math.max(0, run.due - now);
+      }
+      $("freeze").textContent = run.paused ? "Продолжить" : "Пауза";
+      if (run.awaiting) status((run.paused ? "Пауза · " : "") + "Проверяем баланс");
+    }
+    click("freeze", pauseSeries);
+    const halt = () => {
+      if (active) stop("Серия остановлена");
+    };
+    $("halt").addEventListener("pointerdown", (e) => {
+      if (e.isTrusted) halt();
+    });
+    click("halt", halt);
+
+    function scanRun(run, pad) {
+      const down = [];
+      pad.buttons.forEach((b, i) => {
+        if (b.pressed || b.value > 0.12) down.push(i);
+      });
+      if (!down.length) {
+        run.held = null;
+        return;
+      }
+      if (down.length === 1 && down[0] === run.held) {
+        if (performance.now() - run.heldSince > 2000) stop("Кнопка не отпущена · серия отменена");
+        return;
+      }
+      if (run.held === null && down.length === 1 && [4, 5].includes(down[0])) {
+        run.held = down[0];
+        run.heldSince = performance.now();
+        pauseSeries();
+        return;
+      }
+      stop("Остановлено с геймпада");
+    }
+    async function play(tip, held) {
+      const run = {
+        tip,
+        held,
+        done: 0,
+        spent: 0,
+        paused: false,
+        sending: false,
+        awaiting: false,
+        due: performance.now(),
+        heldSince: performance.now(),
+        real: live,
+        key: padKey,
+        epoch,
+      };
+      stoppedRun = false;
+      active = run;
+      busy = true;
+      main.classList.add("running");
+      $("run").hidden = false;
+      $("progress").max = tip.steps.length;
+      $("progress").value = 0;
+      $("freeze").textContent = "Пауза";
+      $("freeze").disabled = false;
+      const guard = () => {
+        if (disposed || active !== run || epoch !== run.epoch) throw Error("Отмена");
+        const pad = readPad();
+        if (
+          !focused() ||
+          live !== run.real ||
+          !pad ||
+          identity(pad) !== run.key ||
+          performance.now() - lastFrame > 300 ||
+          (run.real && (!receiver(name) || !unchanged()))
+        )
+          throw Error("Проверьте вкладку, контроллер и настройки");
+        scanRun(run, pad);
+        if (active !== run) throw Error("Отмена");
+      };
+      const showRun = (text) => {
+        status((run.real ? "" : "Тест · ") + tip.label + " · " + text);
+        const summary =
+          "Шагов " +
+          run.done +
+          "/" +
+          tip.steps.length +
+          " · " +
+          run.spent +
+          " из " +
+          tip.amount +
+          " ток." +
+          (run.real ? "" : " · без списаний");
+        if ($("remaining").textContent !== summary) $("remaining").textContent = summary;
+      };
+      try {
+        guard();
+        let expected = run.real ? balance() : tip.amount;
+        if (expected < tip.amount) throw Error("Недостаточно токенов на всю серию");
+        for (const step of tip.steps) {
+          // No queued timeouts. A paused, stalled or cancelled run cannot catch up.
+          for (;;) {
+            guard();
+            const now = performance.now();
+            if (!run.paused && run.held === null && now >= run.due) break;
+            if (run.paused) showRun("Пауза");
+            else if (run.held !== null) showRun("Отпустите кнопку");
+            else showRun(step.amount + " ток. через " + Math.ceil((run.due - now) / 1000) + " с");
+            await pause(60);
+          }
+          if (!usable()) throw Error("Активно поле ввода или диалог");
+          const checkStep = () => {
+            guard();
+            if (run.real && balance() !== expected) throw Error("Баланс изменился");
+          };
+          run.sending = true;
+          $("freeze").disabled = true;
+          showRun("Шаг " + (run.done + 1) + " · " + step.amount + " ток.");
+          if (run.real) {
+            await useForm(step.amount, checkStep, () => {
+              run.awaiting = true;
+            });
+            guard();
+          }
+          const sentAt = performance.now();
+          run.due = sentAt + step.wait * 1000;
+          run.sending = false;
+          $("freeze").disabled = false;
+          if (run.real) {
+            showRun("Проверяем баланс");
+            for (;;) {
+              guard();
+              const current = balance();
+              if (current !== expected && current !== expected - step.amount)
+                throw Error("Неожиданное изменение баланса");
+              if (performance.now() - sentAt > 5000) throw Error("Нет подтверждения на странице");
+              if (current === expected - step.amount && !all("#SplitModeTipCallout").length) break;
+              await pause(75);
+            }
+            run.awaiting = false;
+          }
+          expected -= step.amount;
+          run.spent += step.amount;
+          $("progress").value = ++run.done;
+        }
+        active = null;
+        main.classList.remove("running");
+        $("run").hidden = true;
+        status((run.real ? "Изменение баланса совпало · " : "Тест завершён · ") + describe(tip));
+        cooldown = performance.now() + 800;
+      } catch (e) {
+        if (active === run) stop("Стоп · " + e.message);
+      } finally {
+        busy = false;
+        machine?.reset();
+      }
+    }
+    async function submit(tip, held = null) {
+      const probe = tip === null;
+      if (busy || !focused()) return;
+      stoppedRun = false;
+      if (tip?.steps) return play(tip, held);
+      if (!probe && !live)
+        return status("Тест · " + tip.amount + " ток. · " + tip.label + " · без списания");
+      if (probe) stop();
+      busy = true;
+      const startEpoch = epoch,
+        key = padKey;
+      const guard = () => {
+        if (
+          disposed ||
+          epoch !== startEpoch ||
+          !focused() ||
+          !receiver(name) ||
+          (!probe && (!live || !key || identity(readPad()) !== key || !unchanged()))
+        )
+          throw Error("Получатель, настройки или контроллер изменились");
+      };
+      try {
+        await useForm(probe ? null : tip.amount, guard);
+        if (epoch !== startEpoch) return;
+        if (probe) status("Поля найдены. Без отправки. Закройте форму Tip.");
+        else {
+          status("Нажата Send Tip · " + tip.amount + " ток. · проверьте результат на сайте");
+          cooldown = performance.now() + 800;
+        }
+      } catch (e) {
+        if (epoch === startEpoch) stop("Стоп · " + e.message + ". Проверьте форму на сайте.");
+      } finally {
+        busy = false;
+        machine?.reset();
+      }
+    }
+    click("probe", () => submit(null));
+    const abort = () => {
+      if (stoppedRun && !active && !live) {
+        machine?.reset();
+        return;
+      }
+      stop("Тест · управление сброшено");
+    };
+    const cancel = (e) => {
+      if (e.key === "Escape") abort();
+    };
+    const disconnect = () => {
+      padKey = null;
+      abort();
+    };
+    const blur = (e) => {
+      if (e.target === window) abort();
+    };
+    const manual = (e) => {
+      if (!busy || !e.isTrusted || e.target === host) return;
+      abort();
+    };
+    const events = [
+      [window, "blur", blur],
+      [document, "visibilitychange", abort],
+      [window, "pagehide", abort],
+      [window, "gamepaddisconnected", disconnect],
+      [window, "gamepadconnected", disconnect],
+      [window, "keydown", cancel],
+      [window, "popstate", abort],
+      [window, "pointerdown", manual],
+      [window, "keydown", manual],
+    ];
+    for (const [target, type, fn] of events) target.addEventListener(type, fn, true);
+    function frame(now) {
+      if (disposed) return;
+      try {
+        const pad = readPad();
+        const current = identity(pad);
+        if (current !== padKey) {
+          if (padKey || live) abort();
+          else machine?.reset();
+          padKey = current;
+        }
+        if ((live || active) && (!focused() || now - lastFrame > 300 || (live && !receiver(name))))
+          abort();
+        lastFrame = now;
+        if (active && pad) scanRun(active, pad);
+        const info = !pad
+          ? "Подключите один геймпад и нажмите любую кнопку"
+          : "Геймпад подключён · " +
+            (pad.buttons
+              .map((b, i) =>
+                b.pressed
+                  ? [
+                      "A",
+                      "B",
+                      "X",
+                      "Y",
+                      "LB",
+                      "RB",
+                      "LT",
+                      "RT",
+                      "View",
+                      "Menu",
+                      "LS",
+                      "RS",
+                      "↑",
+                      "↓",
+                      "←",
+                      "→",
+                    ][i] || "№" + i
+                  : "",
+              )
+              .filter(Boolean)
+              .join(" + ") || "готов");
+        if ($("device").textContent !== info) $("device").textContent = info;
+        $("arm").disabled = !live && (!pad || !profile || busy);
+        $("probe").disabled = busy || live || !profile;
+        if (!machine || !pad || busy || now < cooldown) machine?.reset();
+        else if (!usable()) {
+          machine.reset();
+          if (live) stop("Тест · выйдите из поля ввода или диалога");
+          else if (focused() && pad.buttons.some((b) => b.pressed))
+            status("Выйдите из поля ввода или диалога");
+        } else machine.step(now, pad.buttons);
+      } catch {
+        stop("Нет доступа к Gamepad API или форме");
+      }
+      requestAnimationFrame(frame);
+    }
+    render();
+    requestAnimationFrame(frame);
+    return () => {
+      disposed = true;
+      stop();
+      for (const [target, type, fn] of events) target.removeEventListener(type, fn, true);
+      host.remove();
+    };
+  }
+  let current, dispose;
+  function route() {
+    const candidate = room();
+    const next =
+      candidate && (current === candidate || receiver(candidate)) ? candidate : undefined;
+    if (next === current) return;
+    dispose?.();
+    current = next;
+    dispose = next ? mount(next) : null;
+  }
+  route();
+  setInterval(route, 400);
+})();

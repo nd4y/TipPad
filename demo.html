@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"
+  />
+  <title>TipPad · проверка геймпада</title>
+  <style>
+    body {
+      margin: 0;
+      background: #101017;
+      color: #f8f6ff;
+      font:
+        17px/1.55 system-ui,
+        sans-serif;
+    }
+    article {
+      max-width: 620px;
+      margin: 8vh 6vw 20px max(455px, 42vw);
+    }
+    h1 {
+      font-size: 36px;
+      line-height: 1.12;
+      margin: 14px 0;
+    }
+    p {
+      color: #d0cde0;
+    }
+    b {
+      color: #94ead1;
+    }
+    strong {
+      color: #d7adff;
+    }
+    @media (max-width: 810px) {
+      article {
+        margin: 24px 18px 570px;
+      }
+      h1 {
+        font-size: 24px;
+      }
+    }
+  </style>
+  <article>
+    <b>TipPad / Локальная тренировка</b>
+    <h1>Проверка геймпада</h1>
+    <p>
+      Это локальная страница. Связи с сайтом и платежей нет. Настройки действуют до перезагрузки.
+    </p>
+    <p>
+      Нажмите любую кнопку, отпустите и подождите секунду. Проверьте, какие кнопки видит браузер.
+    </p>
+    <p>
+      <strong>Левой рукой</strong> нажмите ↓, правой - A. Оба варианта должны показать 2 токена.
+    </p>
+    <p>
+      <strong>Для проверки подтверждения</strong> нажмите ← или X и отпустите. Когда появится
+      подсказка, коротко нажмите LB или RB, отпустите, затем ещё раз нажмите ту же кнопку и
+      подержите секунду.
+    </p>
+    <p>
+      <strong>Для серий</strong> удерживайте LS или RS 0,8 секунды и отпустите. Нажмите ↓ или A для
+      трёх шагов по 2 токена. LB или RB ставит серию на паузу и продолжает её. Другая кнопка
+      остановит серию.
+    </p>
+    <p>
+      Для редактирования нажмите строку серии мышью. Попробуйте <strong>2@1;5@2;10</strong>.
+      Проверьте, что итог равен 17 токенам.
+    </p>
+    <p>Тестовый профиль <span data-testid="roomSubject-roomName">demo_room</span></p>
+  </article>
+  <script>
+    let data;
+    function GM_getValue(key, fallback) {
+      return data ? structuredClone(data) : fallback;
+    }
+    function GM_setValue(key, value) {
+      data = structuredClone(value);
+    }
+  </script>
+  <script src="TipPad.user.js"></script>
+</html>
