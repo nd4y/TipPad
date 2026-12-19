@@ -15,13 +15,15 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 
 ## Install and configure
 
-Import the userscript into [Violentmonkey](https://violentmonkey.github.io/), then reload the room. Disable conflicting copies first. The interface is in Russian. Open **Профили** (Profiles), select **demo_room**, choose **Создать копию** (Duplicate), check the room name, edit the amounts and select **Сохранить** (Save). The example template cannot send tips.
+[Install Stable](https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js) (default) with [Violentmonkey](https://violentmonkey.github.io/). For early testing, choose [Beta](https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js). Keep one copy enabled. Violentmonkey checks the selected channel when automatic updates are on. For an older installation, open the desired link once and confirm replacement. See [switching channels](docs/en/guide.md#updates).
+
+Reload the room. The interface is in Russian. Open **Профили** (Profiles), select **demo_room**, choose **Создать копию** (Duplicate), check the room name, edit the amounts and select **Сохранить** (Save). The example template cannot send tips.
 
 **ТЕСТ** is practice mode. **Включить отправку** enables real token spending after confirmation. The default direct limit is 15 tokens per action, including an entire sequence. Set it to 0 to confirm every action. There is no session spending cap. Press Esc to disarm. Check the [guide](docs/en/guide.md) before enabling payments.
 
 ## Project status
 
-Experimental source version 1.2.0 targets desktop Chromium browsers with Violentmonkey and the site's split chat layout. A changed layout can prevent sending. There is no packaged release.
+TipPad is experimental. It targets desktop Chromium browsers with Violentmonkey and the site's split chat layout. A changed layout can prevent sending. There is no packaged release.
 
 Target controllers include Xbox (including Elite Series 2), DualShock 4, DualSense and DualSense Edge. The browser must report `mapping="standard"`. Offline tests use a simulated controller and form. Physical devices remain unverified. See the [button map](docs/en/guide.md) before using a new controller.
 

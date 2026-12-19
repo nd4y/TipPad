@@ -3,7 +3,9 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.2.0
+// @version      1.3.0-beta.1
+// @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js
+// @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js
 // @description  Одиночные чаевые и настраиваемые серии для любой руки. При запуске включён тест.
 // @match        https://chaturbate.com/*
 // @match        https://*.chaturbate.com/*
@@ -445,7 +447,11 @@
         #layouts button{flex:auto;font-size:13px;padding:6px 4px;color:#d8d5e6;background:transparent;border-color:transparent}
         #layouts button[aria-pressed=true]{color:#a2f5df;background:#14352f;border-color:#447c70}
         #layouts button:hover{border-color:#a2f5df}
-        .compact #layouts{display:none}
+        .compact #layouts,.compact #updates{display:none}
+        #updates{border-top:1px solid #383546;padding-top:8px;font-size:13px;color:#c8c6d7}
+        #updates summary{cursor:pointer}
+        #updates a{color:#a2f5df;text-underline-offset:3px}
+        #updates a:focus-visible,#updates summary:focus-visible{outline:2px solid #cc99ff;outline-offset:2px}
         .dual #grid{grid-template-columns:1.7fr repeat(4,1fr)}
         .dual #grid b{font-size:12px}
         .dual .entry{grid-template-columns:51px 72px 1fr}
@@ -527,6 +533,12 @@
           <div class="actions" id="options"><button id="settings">Профили</button><button id="probe">Проверка формы</button></div>
           <div class="actions"><button id="arm">Включить отправку</button></div>
           <p id="safety">В тесте списаний нет. Esc отменяет выбор. Смена вкладки выключает отправку.</p>
+          <details id="updates" hidden>
+            <summary>Обновления · <strong id="edition"></strong></summary>
+            <p>Stable - основной канал. Beta - для проверки новых функций. Автообновления выполняет Violentmonkey.</p>
+            <p>Для смены канала подтвердите замену скрипта в расширении и обновите вкладки комнат. Не удаляйте скрипт.</p>
+            <a id="switchChannel" target="_blank" rel="noopener noreferrer"></a>
+          </details>
         </section>
         <section id="designer" hidden>
           <h4 id="patternKey"></h4>
@@ -557,6 +569,24 @@
       </main>`;
     const $ = (id) => root.getElementById(id);
     const main = root.querySelector("main");
+    if (!demo && typeof GM_info !== "undefined" && GM_info.script?.version) {
+      const version = GM_info.script.version;
+      const beta = version.includes("-beta.");
+      $("edition").textContent = (beta ? "Beta " : "Stable ") + version;
+      const link = $("switchChannel");
+      link.textContent = beta ? "Вернуться на Stable" : "Перейти на Beta";
+      link.href = beta
+        ? "https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js"
+        : "https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js";
+      $("updates").hidden = false;
+      $("updates").addEventListener("click", (event) => {
+        if (!event.isTrusted || disposed || busy || room() !== name) {
+          event.preventDefault();
+          return;
+        }
+        if (live || active) stop("Отправка выключена · обновления");
+      });
+    }
     const storage = "roomProfiles.v1";
     const layoutKey = "buttonLayout.v1";
     let choice = preference(GM_getValue(layoutKey, "auto"));
@@ -992,6 +1022,7 @@
     }
     click("arm", () => {
       if (demo || name === starter) return;
+      $("updates").open = false;
       if (live) return stop("Отправка выключена");
       if (
         busy ||

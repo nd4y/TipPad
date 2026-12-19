@@ -36,9 +36,15 @@ npm run test:browser
 
 Use synthetic rooms and balances. Check both hands, keyboard focus, narrow windows, long labels, confirmation of the full series amount, and cancellation when the recipient changes or the controller disconnects. Verify that the demo cannot send tips. Record hardware and live site compatibility separately. Never spend tokens during automated tests.
 
+## Prepare an update
+
+Start from the target branch. Use a higher version for each published change to `TipPad.user.js`. For example, run `npm version 1.4.0-beta.1 --no-git-tag-version` for a PR into `develop`, or `npm version 1.4.0 --no-git-tag-version` for a PR into `main`. Pick one command for the intended channel. The npm version hook updates both userscript URLs and the version from `package.json`. Run `node channel.cjs` if lifecycle scripts were disabled. Review the diff and repeat all checks. CI verifies the channel against the target branch.
+
+Keep the original `@name` and `@namespace` on both branches. Check that replacement keeps a synthetic profile, including when returning to an older Stable. Never publish a lower version to roll back an automatic update. Restore the reviewed code with a higher version through a PR.
+
 ## Submit a pull request
 
-Branch from the current `main`. The strict documentation policy requires meaningful updates to both [English](../../README.md) and [Russian](../../README.ru.md) READMEs and at least one corresponding Markdown page in each of `docs/en` and `docs/ru` in the same pull request. Keep both languages consistent. Include the tested revision, checks, limitations and rollback steps in the review.
+Use `main` by default. For Beta, substitute `develop` for `main` in the comparison below. The strict documentation policy requires meaningful updates to both [English](../../README.md) and [Russian](../../README.ru.md) READMEs and at least one corresponding Markdown page in each of `docs/en` and `docs/ru` in the same pull request. Keep both languages consistent. Include the tested revision, checks, limitations and rollback steps in the review.
 
 Fetch the base branch and run the full comparison with complete commit IDs. Scan the entire publishable history before the first public push and whenever moving code into a public repository.
 

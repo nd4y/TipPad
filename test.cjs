@@ -4,6 +4,39 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const src = fs.readFileSync(path.join(__dirname, "TipPad.user.js"), "utf8");
+const { stamp } = require("./channel.cjs");
+const { version } = require("./package.json");
+const lock = require("./package-lock.json");
+const stableURL = "https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js";
+const betaURL = "https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js";
+assert.equal(lock.version, version);
+assert.equal(lock.packages[""].version, version);
+assert.equal(stamp(src, version), src);
+const stable = stamp(src, "1.3.0");
+const beta = stamp(stable, "1.4.0-beta.1");
+for (const [code, url, expected] of [
+  [stable, stableURL, "1.3.0"],
+  [beta, betaURL, "1.4.0-beta.1"],
+]) {
+  const fields = code.split("// ==/UserScript==")[0].split("\n");
+  for (const [key, value] of Object.entries({
+    name: "TipPad - Xbox для Chaturbate",
+    namespace: "https://github.com/nd4y/TipPad",
+    version: expected,
+    downloadURL: url,
+    updateURL: url,
+  })) {
+    const entries = fields.filter((line) => line.startsWith("// @" + key + " "));
+    assert.deepEqual(
+      entries.map((line) => line.slice(4 + key.length).trim()),
+      [value],
+    );
+  }
+}
+assert.equal(stamp(beta, "1.3.0"), stable);
+assert.throws(() => stamp(src, "1.3.0-preview"));
+assert.throws(() => stamp(src.replace("// @updateURL", "// @downloadURL"), "1.3.0"));
+console.log("Stable/Beta metadata, versions and shared userscript identity passed");
 const core = vm.runInNewContext(
   src.slice(0, src.indexOf("const demo =")) +
     "return {controller,original,valid,plan,examples,patternsFor,preference,chooseLayout}; })();",
@@ -304,6 +337,7 @@ async function browserTest() {
           })),
         }));
     });
+    await page.evaluate((v) => (window.GM_info = { script: { version: v } }), version);
     await page.addScriptTag({ content: src });
     const status = () => page.locator("#status").innerText();
     const sent = () => page.evaluate(() => window.sent);
@@ -349,6 +383,15 @@ async function browserTest() {
     assert.deepEqual(await sent(), []);
     assert.equal(await page.locator("#grid span").count(), 12);
     await shot("panel");
+    await arm();
+    await page.click("#updates summary");
+    assert.equal(await page.innerText("#mode"), "ТЕСТ");
+    assert.equal(
+      await page.getAttribute("#switchChannel", "href"),
+      version.includes("-beta.") ? stableURL : betaURL,
+    );
+    assert.deepEqual(await sent(), []);
+    await page.click("#updates summary");
     await layoutBrowser({ page, key, tap, arm, sent, status, shot });
     await page.click("#settings");
     assert.equal(await page.locator(".entry").count(), 12);
@@ -470,6 +513,7 @@ async function browserTest() {
     await key([], 260);
     assert.match(await page.innerText("#device"), /PlayStation/);
     await patternBrowser({ page, key, tap, arm, shot, sent, status });
+    await updateBrowser(page);
     await page.addInitScript(() => {
       const orig = Element.prototype.attachShadow;
       Element.prototype.attachShadow = function () {
@@ -482,6 +526,7 @@ async function browserTest() {
     );
     await page.goto(require("node:url").pathToFileURL(path.join(__dirname, "demo.html")).href);
     await page.waitForSelector("#grid", { timeout: 3000 });
+    assert.equal(await page.isVisible("#updates"), false);
     assert.equal(await page.locator("#arm").isVisible(), false);
     assert.equal(await page.locator("#probe").isVisible(), false);
     assert.equal(await page.locator("#grid span").count(), 12);
@@ -495,6 +540,43 @@ async function browserTest() {
   } finally {
     await browser.close();
   }
+}
+
+async function updateBrowser(page) {
+  // Simulate manager replacement in one storage slot, including a manual downgrade.
+  const storage = { "roomProfiles.v1": [["sample_room", base]], "buttonLayout.v1": "ps" };
+  await page.setViewportSize({ width: 320, height: 560 });
+  for (const code of [stable, beta, stable]) {
+    const v = code.match(/^\/\/ @version +(\S+)/m)[1];
+    await page.goto("https://fixture.invalid/sample_room/");
+    await page.evaluate(
+      ({ v, storage }) => {
+        const attach = Element.prototype.attachShadow;
+        Element.prototype.attachShadow = function () {
+          return attach.call(this, { mode: "open" });
+        };
+        window.GM_info = { script: { version: v } };
+        window.GM_getValue = (key, fallback) => structuredClone(storage[key] ?? fallback);
+        window.GM_setValue = () => {
+          throw Error("Reinstall must not rewrite preferences");
+        };
+      },
+      { v, storage },
+    );
+    await page.addScriptTag({ content: code });
+    await page.click("#updates summary", { timeout: 3000 });
+    assert.equal(await page.innerText("#edition"), (code === stable ? "Stable " : "Beta ") + v);
+    assert.equal(
+      await page.getAttribute("#switchChannel", "href"),
+      code === stable ? betaURL : stableURL,
+    );
+    assert.equal(await page.getAttribute("#switchChannel", "rel"), "noopener noreferrer");
+    assert.equal(await page.innerText("#mode"), "ТЕСТ");
+    assert.equal(await page.getAttribute('[data-layout="ps"]', "aria-pressed"), "true");
+    assert.equal(await page.locator("#grid span").count(), 12);
+    assert(await page.locator("main").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  }
+  console.log("Stable to Beta and back: channel links, practice mode and stored profile passed");
 }
 
 async function layoutBrowser({ page, key, tap, arm, sent, status, shot }) {

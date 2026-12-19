@@ -2,9 +2,17 @@
 
 [Русский](../ru/guide.md) · [Quick start](../../README.md)
 
+## Updates
+
+[Stable](https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js) is the default and follows `main`. [Beta](https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js) follows `develop` and may contain experimental changes. Violentmonkey periodically checks GitHub for a newer version on that channel. Keep automatic checks enabled globally and for TipPad. Clear custom update and download URLs in the extension if they override the script's addresses.
+
+1. Stop any sequence and press Esc in all room tabs. In the full panel, **Обновления** (Updates) shows the running version and channel. The offline demo has no update controls.
+2. Open the link to the other channel there or use a link above. Confirm replacement in Violentmonkey, including when returning to an older Stable. A normal update check only installs newer versions.
+3. Keep the existing script installed so the same profile and button settings remain available. Reload all room tabs and check **ТЕСТ**, the version, the recipient and the amounts. To check for new versions now, use the update command in Violentmonkey.
+
 ## Check the controller in practice mode
 
-TipPad 1.2.0 reads one controller with Gamepad API `mapping="standard"`. It targets Xbox controllers including Elite Series 2, DualShock 4, DualSense and DualSense Edge. Physical devices remain unverified. Check any paddle remapping in **ТЕСТ**. TipPad does not rely on separate paddle or touchpad inputs.
+TipPad reads one controller with Gamepad API `mapping="standard"`. It targets Xbox controllers including Elite Series 2, DualShock 4, DualSense and DualSense Edge. Physical devices remain unverified. Check any paddle remapping in **ТЕСТ**. TipPad does not rely on separate paddle or touchpad inputs.
 
 **Авто** uses the name or ID reported by the browser. If detection fails, the panel shows both sets of labels. Select **Xbox** or **PlayStation** to change the button names and prompts. The buttons keep their original functions. Violentmonkey saves this preference for the script. Changing it stops the current sequence and switches off live sending.
 
