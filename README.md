@@ -6,7 +6,7 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 
 ![Sequences and token totals in practice mode](docs/images/series-en.png)
 
-**TipPad 1.9.0 starts in English.** To switch to Russian, open **Panel settings** using the sliders in the header and select **Language** → **Русский**. Violentmonkey saves the choice for all rooms. Changing the language leaves live sending off.
+**TipPad starts in English.** To switch to Russian, open **Panel settings** using the sliders in the header and select **Language** → **Русский**. Violentmonkey saves the choice for all rooms. Changing the language leaves live sending off.
 
 ## Try it without spending
 
@@ -21,7 +21,11 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 
 Reload the room. Open **Profiles**, select **demo_room**, choose **Copy profile**, check the room name, edit the amounts and select **Save**. The example template cannot send tips.
 
-In **TEST**, you can practice without spending. To spend tokens, select **Enable live tips** and confirm. The indicator changes to **LIVE**. The default threshold for sending without confirmation is 15 tokens per action, including an entire sequence. Set the room threshold to 0 to confirm every action. Outside fullscreen, press Esc to turn off live sending. Check the [guide](docs/en/guide.md) before enabling payments.
+**TipPad 1.10.0 sends tips only through public room chat.** It enters the [Chaturbate command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is the number of tokens, and clicks the site's chat send button once. It never falls back to the tip form or retries a command. If the result is unclear, check your balance before doing anything else.
+
+1. Stay in **TEST** to practice without spending. Open public chat, leave the message box empty and select **Check chat**. This check types and sends nothing.
+2. To spend tokens, select **Enable live tips**. In TipPad, check the recipient, confirmation threshold and session limit. Select **Enable** and look for **LIVE**, or select **Cancel** to stay in **TEST**.
+3. By default, amounts up to 15 tokens need no further confirmation. For a sequence this applies to the total. Set the room threshold to 0 to confirm every action. Outside fullscreen, press Esc to turn off live sending. Read the [chat instructions](docs/en/guide.md#check-chat-and-enable-live-tips) before enabling payments.
 
 ## Session controls
 
@@ -39,7 +43,7 @@ Drag the dotted header to move the panel, or focus the header and use the arrow 
 
 The panel is hidden by default when the player goes fullscreen. To keep it visible, turn on **Show in fullscreen player** under **Panel settings**.
 
-**Live sending can stay on even when the panel is hidden.** Enable it in the room before going fullscreen. Entering or leaving fullscreen keeps your sending mode and stops the current sequence. With the panel hidden, a short prompt shows the mode, amount and any confirmation request. To turn off live sending, double-click the same stick. The browser may intercept Esc. See [fullscreen controls](docs/en/guide.md#fullscreen-player).
+**Live sending can stay on even when the panel is hidden.** Enable it before going fullscreen or directly in the player if the TipPad panel is visible. In fullscreen with a visible panel, **Alt+Y** opens the confirmation in **TEST** or turns off sending in **LIVE**. Entering or leaving fullscreen keeps your sending mode and stops the current sequence. With the panel hidden, a short prompt shows the mode, amount and any confirmation request. To turn off live sending, double-click the same stick. The browser may intercept Esc. See [fullscreen controls](docs/en/guide.md#fullscreen-player).
 
 **Mini** keeps the current sending mode. The minus button collapses the panel to a small, movable TipPad button. Press **+** to expand it. If you drag the panel, open **Panel settings** or collapse the panel, live sending turns off and stays off until you enable it again.
 
@@ -53,8 +57,8 @@ To [import settings](docs/en/guide.md#transfer-settings), click **Choose YAML** 
 
 TipPad is experimental. It targets desktop Chromium browsers with Violentmonkey and the site's split chat layout. A changed layout can prevent sending. There is no packaged release.
 
-Target controllers include Xbox (including Elite Series 2), DualShock 4, DualSense and DualSense Edge. The browser must report `mapping="standard"` and at least 16 buttons. If it reports multiple compatible controllers, TipPad blocks sending. Offline tests use a simulated controller and form. Physical devices remain unverified. See the [button map](docs/en/guide.md) before using a new controller.
+Target controllers include Xbox (including Elite Series 2), DualShock 4, DualSense and DualSense Edge. The browser must report `mapping="standard"` and at least 16 buttons. If it reports multiple compatible controllers, TipPad blocks sending. Offline tests simulate the controller and chat. Physical controllers and live tip delivery remain unverified. See the [button map](docs/en/guide.md) before using a new controller.
 
-Profiles stay in userscript storage. TipPad uses the site's own form and does not ask for credentials. To report a problem, open a GitHub issue with synthetic values and the browser and script versions. Keep personal room names, balances and session data out of reports.
+Profiles stay in userscript storage. TipPad uses the room's public chat and does not ask for credentials. To report a problem, open a GitHub issue with synthetic values and the browser and script versions. Keep personal room names, balances and session data out of reports.
 
 No license has been granted for the application code. The bundled development toolkit has its [own license](.standards/LICENSE).

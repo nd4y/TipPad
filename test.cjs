@@ -341,9 +341,9 @@ async function browserTest() {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     const html = `<style>body{background:#565668}</style><span data-testid="roomSubject-roomName">sample_room</span>
-      <button id="sendTipButton">open</button><div id="SplitModeTipCallout" hidden>
-      <form><input name="tip_amount" type="number" min="1" value="10">
-      <textarea class="tipMessageInput"></textarea><div class="sendTip"><button type="submit">send</button></div></form></div>`;
+      <div id="ChatTabContainer"><div class="ChatTabContents"><div class="inputDiv">
+      <textarea data-testid="chat-input"></textarea><button data-testid="send-button" type="button">Send</button>
+      </div></div></div>`;
     await page.route("**/*", (route) =>
       route.request().url() === "https://fixture.invalid/sample_room/"
         ? route.fulfill({ contentType: "text/html", body: html })
@@ -374,16 +374,15 @@ async function browserTest() {
       };
       // The test page serves only the inline fixture.
       window.confirm = () => true;
-      const form = document.querySelector("form");
-      const field = form.querySelector("input");
-      document.querySelector("#sendTipButton").onclick = () => {
-        form.parentElement.hidden = false;
+      const field = document.querySelector('[data-testid="chat-input"]');
+      document.querySelector('[data-testid="send-button"]').onclick = () => {
+        const match = /^\/tip ([1-9]\d{0,5})$/.exec(field.value);
+        if (!match) throw Error("Unexpected chat message");
+        sent.push(match[1]);
+        if (window.behavior !== "open") field.value = "";
+        // The site can return focus to the composer after a successful send.
         field.focus();
-      };
-      form.onsubmit = (e) => {
-        e.preventDefault();
-        sent.push(field.value);
-        form.parentElement.hidden = true;
+        window.onChatTip?.(match[1]);
       };
       window.down = [];
       window.pads = 1;
@@ -422,6 +421,10 @@ async function browserTest() {
     };
     const arm = async () => {
       await page.click("#arm");
+      await page.waitForSelector("#livePrompt", { timeout: 3000 });
+      assert.equal(await page.textContent("#mode"), "ТЕСТ");
+      assert.match(await page.innerText("#livePrompt"), /sample_room/);
+      await page.click("#confirmLive", { timeout: 3000 });
       await page
         .locator("#mode")
         .filter({ hasText: "ТОКЕНЫ" })
@@ -508,14 +511,28 @@ async function browserTest() {
     await page.setViewportSize({ width: 1050, height: 820 });
     await page.click("#probe");
     await page.waitForTimeout(220);
-    assert.match(await status(), /Поля найдены/);
+    assert.match(await status(), /Чат готов/);
+    const composer = page.locator('[data-testid="chat-input"]');
+    assert.equal(await composer.inputValue(), "");
     assert.deepEqual(await sent(), []);
-    const close = async () =>
-      page.evaluate(() => (document.querySelector("form").parentElement.hidden = true));
-    await close();
+    await page.click("#arm");
+    assert(
+      await page.locator("#cancelLive").evaluate((el) => el.getRootNode().activeElement === el),
+    );
+    await page.click("#cancelLive");
+    assert(await page.isHidden("#livePrompt"));
+    assert.equal(await page.innerText("#mode"), "ТЕСТ");
+    await page.click("#arm");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#livePrompt", { state: "hidden", timeout: 3000 });
+    assert.equal(await page.innerText("#mode"), "ТЕСТ");
+    assert.deepEqual(await sent(), []);
     await arm();
     await tap(1);
     assert.deepEqual(await sent(), ["5"]);
+    assert.equal(await composer.inputValue(), "");
+    assert(await composer.evaluate((el) => el !== document.activeElement));
+    assert.equal(await page.innerText("#mode"), "ТОКЕНЫ");
     await key([], 1100);
     await tap(2);
     assert.match(await status(), /20 ток/);
@@ -549,41 +566,40 @@ async function browserTest() {
     await key([], 200);
     assert.equal(await page.innerText("#mode"), "ТЕСТ");
     await arm();
-    await page.evaluate(() => (document.querySelector("textarea").value = "draft"));
+    await composer.evaluate((el) => (el.value = "draft"));
     await tap();
     assert.equal(await page.innerText("#mode"), "ТЕСТ", await status());
-    await close();
-    await page.evaluate(() => (document.querySelector("textarea").value = ""));
+    assert.equal(await composer.inputValue(), "draft");
+    await composer.evaluate((el) => (el.value = ""));
     for (const type of ["cancel", "switch", "edit", "submit"]) {
       await arm();
-      await page.evaluate((type) => {
-        const input = document.querySelector("form input");
+      await composer.evaluate((input, type) => {
         input.addEventListener(
           "input",
           () => {
             if (type === "cancel") window.dispatchEvent(new Event("blur"));
-            if (type === "switch") document.querySelector("[data-testid]").textContent = "wrong";
+            if (type === "switch")
+              document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "wrong";
             if (type === "edit") input.value = "46";
-            if (type === "submit")
-              input.form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+            if (type === "submit") document.querySelector('[data-testid="send-button"]').click();
           },
           { once: true },
         );
       }, type);
       await tap();
       await key([], 150);
-      if (type !== "submit")
-        assert.equal(await page.inputValue("form input"), type === "edit" ? "46" : "", type);
-      await close();
-      await page.evaluate(
-        () => (document.querySelector("[data-testid]").textContent = "sample_room"),
-      );
+      assert.equal(await composer.inputValue(), type === "edit" ? "46" : "", type);
+      await composer.evaluate((input) => {
+        input.value = "";
+        input.blur();
+        document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "sample_room";
+      });
       assert.equal(await page.innerText("#mode"), "ТЕСТ");
     }
-    assert.deepEqual(await sent(), ["5", "20", "2"]); // last submit was explicitly simulated above
+    assert.deepEqual(await sent(), ["5", "20"]); // reject a second script trying to submit during input
     await page.evaluate(() => {
       history.pushState(null, "", "/test_room/");
-      document.querySelector("[data-testid]").textContent = "test_room";
+      document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "test_room";
     });
     await key([], 750);
     assert.match(await page.innerText("#summary"), /Все суммы/);
@@ -1002,7 +1018,20 @@ async function fullscreenBrowser({ page, key, arm, tap, sent, openFixture, shot 
   );
   await page.click("#compact", { timeout: 3000 });
   await page.click("#compact");
+  await page.click("#arm");
+  await page.click("#cancelLive", { timeout: 3000 });
+  await mode("ТЕСТ");
+  assert(await page.isHidden("#livePrompt"));
+  await page.click("#arm");
+  await page.waitForSelector("#livePrompt", { timeout: 3000 });
+  await exit();
+  await mode("ТЕСТ");
+  assert(await page.isHidden("#livePrompt"), "leaving fullscreen must cancel live activation");
+  assert.deepEqual(await sent(), []);
+  await enter("div");
+  await mode("ТЕСТ");
   await arm();
+  assert.equal(await page.evaluate(() => document.fullscreenElement?.localName), "div");
   // The player's styles can hide an open popover without leaving fullscreen.
   await main.evaluate((el) =>
     el.getRootNode().host.style.setProperty("display", "none", "important"),
@@ -1384,7 +1413,7 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   page.setDefaultTimeout(4000);
   await page.evaluate(() => {
     history.pushState(null, "", "/sample_room/");
-    document.querySelector("[data-testid]").textContent = "sample_room";
+    document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "sample_room";
     const balance = document.createElement("span");
     balance.dataset.testid = "header-token-balance";
     document.body.append(balance);
@@ -1395,13 +1424,8 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
     window.behavior = "ok";
     window.sent = [];
     window.times = [];
-    const form = document.querySelector("form");
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      const value = form.querySelector("input").value;
-      sent.push(value);
+    window.onChatTip = (value) => {
       times.push(performance.now());
-      if (behavior !== "open") form.parentElement.hidden = true;
       if (behavior !== "stall")
         setBalance(
           Number(balance.textContent.replace(/\D/g, "")) -
@@ -1548,11 +1572,14 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
     const before = (await sent()).length;
     await arm();
     await tap();
-    await key([], mode === "extra" ? 1100 : 5350);
+    await key([], mode === "stall" ? 5350 : 1100);
     assert.equal((await sent()).length, before + 1, mode);
     assert.equal(await page.innerText("#mode"), "ТЕСТ", mode);
-    assert.match(await status(), /баланса|подтверждения/);
-    await page.evaluate(() => (document.querySelector("form").parentElement.hidden = true));
+    assert.match(await status(), mode === "open" ? /чат|команд|баланс/i : /баланса|подтверждения/);
+    await page.locator('[data-testid="chat-input"]').evaluate((input) => {
+      input.value = "";
+      input.blur();
+    });
   }
   await page.evaluate(() => (window.behavior = "stall"));
   await arm();
@@ -1566,14 +1593,15 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   assert.match(await status(), /проверьте последнее списание/);
   // Esc must invalidate an in-flight authorisation even while the previous
   // stopped run's warning is still displayed.
-  await page.locator("#arm").evaluate((button) => {
+  await page.click("#arm");
+  await page.locator("#confirmLive").evaluate((button) => {
     button.addEventListener(
       "click",
       () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
       { once: true },
     );
   });
-  await page.click("#arm");
+  await page.click("#confirmLive");
   await key([], 300);
   assert.equal(await page.innerText("#mode"), "ТЕСТ", "cancel while acquiring the session lock");
   await page.evaluate(() => (window.behavior = "ok"));
@@ -1622,5 +1650,6 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
     .waitFor({ timeout: 3000 });
   assert.match(await status(), /Баланс не определён/);
   assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  assert(await page.isHidden("#livePrompt"));
   console.log("Balance checks, cancellation, changed settings, no retry and timeouts passed");
 }

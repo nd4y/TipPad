@@ -62,22 +62,31 @@ function fixture() {
     },
   ];
   window.sent = [];
-  window.opened = 0;
-  const form = document.querySelector("form");
-  document.querySelector("#sendTipButton").onclick = () => {
-    window.opened++;
-    form.parentElement.hidden = false;
-  };
-  form.onsubmit = (event) => {
-    event.preventDefault();
+  const chat = document.querySelector('[data-testid="chat-input"]');
+  // Capture even a transient command that is cleared without being sent.
+  window.chatWrites = [];
+  const proto = HTMLTextAreaElement.prototype;
+  const value = Object.getOwnPropertyDescriptor(proto, "value");
+  Object.defineProperty(proto, "value", {
+    ...value,
+    set(text) {
+      if (this === chat && text) window.chatWrites.push(text);
+      value.set.call(this, text);
+    },
+  });
+  document.querySelector('[data-testid="send-button"]').onclick = () => {
+    const match = /^\/tip ([1-9]\d*)$/.exec(chat.value);
+    if (!match) throw Error("Invalid chat command");
     // Deliberately never acknowledge a payment or change the balance.
-    window.sent.push([+form.querySelector("input").value, GM_getValue("sessionSpend.v1", 0)]);
-    form.parentElement.hidden = true;
+    window.sent.push([Number(match[1]), GM_getValue("sessionSpend.v1", 0)]);
+    chat.value = "";
+    chat.focus();
   };
 }
 
 const spent = (page) => page.evaluate(() => GM_getValue("sessionSpend.v1", 0));
 const sent = (page) => page.evaluate(() => window.sent);
+const writes = (page) => page.evaluate(() => window.chatWrites);
 const showing = (page, selector, hasText) => page.locator(selector).filter({ hasText }).waitFor();
 async function load(page, room) {
   if (room) await page.goto("https://fixture.invalid/" + room + "/");
@@ -87,8 +96,16 @@ async function load(page, room) {
   await showing(page, "#mode", "ТЕСТ");
   await page.waitForTimeout(300);
 }
-async function arm(page) {
+async function confirmLive(page) {
+  const before = await writes(page);
   await page.click("#arm");
+  await showing(page, "#livePrompt", new URL(page.url()).pathname.split("/")[1]);
+  assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  assert.deepEqual(await writes(page), before);
+  await page.click("#confirmLive");
+}
+async function arm(page) {
+  await confirmLive(page);
   await showing(page, "#mode", "ТОКЕНЫ");
   await page.waitForTimeout(300); // Neutral controller after arming.
 }
@@ -120,10 +137,9 @@ async function test() {
         room +
         "</span>" +
         '<span data-testid="header-token-balance">500 tokens</span>' +
-        '<button id="sendTipButton">open</button><div id="SplitModeTipCallout" hidden>' +
-        '<form><input name="tip_amount" type="number" min="1" value="10">' +
-        '<textarea class="tipMessageInput"></textarea><div class="sendTip">' +
-        '<button type="submit">send</button></div></form></div>';
+        '<div id="ChatTabContainer"><div class="ChatTabContents"><div class="inputDiv">' +
+        '<textarea data-testid="chat-input"></textarea>' +
+        '<button data-testid="send-button" type="button">Send</button></div></div></div>';
       return route.fulfill({ contentType: "text/html", body });
     });
     const a = await context.newPage();
@@ -132,7 +148,10 @@ async function test() {
     await load(b, "beta");
     await tap(a);
     assert.equal(await spent(a), 0);
-    assert.equal(await a.evaluate(() => window.opened), 0);
+    assert.deepEqual(await writes(a), []);
+    await a.click("#probe");
+    assert.deepEqual(await writes(a), []);
+    assert.deepEqual(await sent(a), []);
     await arm(a);
     assert.ok(
       await a.evaluate(async () =>
@@ -143,15 +162,17 @@ async function test() {
     );
     await tap(a);
     assert.deepEqual(await sent(a), [[40, 40]]);
+    assert.deepEqual(await writes(a), ["/tip 40"]);
 
     await b.click("#session");
     await b.click("#resetSession");
     await showing(b, "#sessionError", /другой вкладке/);
     assert.equal(await spent(b), 40);
     await b.click("#closeSession");
-    await b.click("#arm");
+    await confirmLive(b);
     await showing(b, "#status", /другой вкладке/);
     assert.equal(await b.innerText("#mode"), "ТЕСТ");
+    assert.deepEqual(await writes(b), []);
     assert.equal(await a.innerText("#mode"), "ТОКЕНЫ");
     await a.evaluate(() => {
       window.unfocused = true;
@@ -169,6 +190,7 @@ async function test() {
     await showing(b, "#status", /лимит/i);
     assert.equal(await spent(b), 80);
     assert.deepEqual(await sent(b), [[40, 80]]);
+    assert.deepEqual(await writes(b), ["/tip 40"], "over-budget tip must not reach chat");
 
     await load(b);
     await showing(b, "#budget", /Осталось 20/);
@@ -176,7 +198,7 @@ async function test() {
     await arm(b);
     await tap(b);
     await showing(b, "#status", /лимит/i);
-    assert.equal(await b.evaluate(() => window.opened), 0, "reject the whole 15 + 15 series");
+    assert.deepEqual(await writes(b), [], "reject the whole 15 + 15 series");
     assert.equal(await spent(b), 80);
     if ((await b.innerText("#mode")) === "ТОКЕНЫ") await b.click("#arm");
 
@@ -200,18 +222,22 @@ async function test() {
     await showing(b, "#mode", "ТЕСТ");
     await tap(b);
     assert.deepEqual(await sent(b), []);
+    assert.deepEqual(await writes(b), [], "lost ownership disables chat input");
     await b.evaluate(() =>
       GM_setValue("sessionOwner.v1", { id: "expired", until: Date.now() - 1 }),
     );
     await arm(b);
     await b.click("#arm");
     await showing(b, "#mode", "ТЕСТ");
+    assert(await b.isHidden("#livePrompt"));
+    assert.deepEqual(await writes(b), []);
     await b.evaluate(() => (window.failSpend = true));
     await arm(b);
     await tap(b);
     await b.waitForFunction(() => window.writeFailed);
     await showing(b, "#mode", "ТЕСТ");
     assert.deepEqual(await sent(b), []);
+    assert.equal(await b.inputValue('[data-testid="chat-input"]'), "");
     assert.equal(await spent(b), 0);
     await load(b);
     await b.click("#session");
@@ -231,14 +257,18 @@ async function test() {
     await b.click("#arm");
     await showing(b, "#status", /лимит/i);
     assert.equal(await b.innerText("#mode"), "ТЕСТ");
+    assert(await b.isHidden("#livePrompt"));
+    assert.deepEqual(await writes(b), ["/tip 40"]);
     await b.evaluate(() => {
       window.confirm = () => true;
       Object.defineProperty(navigator, "locks", { value: undefined });
       GM_setValue("sessionSpend.v1", 0);
     });
-    await b.click("#arm");
+    await confirmLive(b);
     await showing(b, "#status", /блокировку вкладок/i);
     assert.equal(await b.innerText("#mode"), "ТЕСТ");
+    assert.deepEqual(await writes(b), ["/tip 40"]);
+    assert.deepEqual(await sent(b), [[40, 40]]);
     assert.deepEqual(errors, []);
     console.log("Session controls passed");
   } finally {

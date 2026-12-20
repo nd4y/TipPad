@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.9.0
+// @version      1.10.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  One-handed gamepad tips and customizable sequences. Starts in test mode.
@@ -671,9 +671,7 @@
   function one(sel, root) {
     const nodes = all(sel, root);
     if (nodes.length !== 1)
-      throw Error(
-        t("Missing or ambiguous form control", "Элемент формы не найден или неоднозначен"),
-      );
+      throw Error(t("Open a single public room chat", "Откройте один общий чат комнаты"));
     return nodes[0];
   }
   function receiver(name) {
@@ -695,94 +693,132 @@
       throw Error(t("Could not read the balance", "Баланс не определён"));
     return values[0];
   }
-  function inspectForm() {
-    const box = one("#SplitModeTipCallout");
-    const form = one("form", box);
-    const send = one(".sendTip button[type=submit]", form);
-    const fields = all("input, textarea, [contenteditable=true]", form).filter(
-      (el) => !["button", "submit", "checkbox", "radio", "hidden"].includes(el.type),
-    );
-    const candidates = fields.filter(
-      (el) =>
-        el instanceof HTMLInputElement &&
-        !el.closest(".tipMessageInput") &&
-        (el.type === "number" ||
-          el.matches("[name=tip_amount],[name=amount],.tipAmountInput,[inputmode=numeric]") ||
-          (el.type === "text" && /^\d+$/.test(el.value) && form.querySelector(".tipMessageInput"))),
-    );
-    if (candidates.length !== 1)
-      throw Error(t("Could not identify the amount field", "Поле суммы не определено"));
-    const field = candidates[0];
+  // Match the public room composer only. Other extensions may put text
+  // boxes, timers and send buttons in the same page or a separate PM tab.
+  function inspectChat(expected = "") {
+    if (location.protocol !== "https:") throw Error(t("Test mode only", "Только тест"));
+    const box = one(".ChatTabContents .inputDiv");
+    const input = one('[data-testid="chat-input"]');
+    const send = one('[data-testid="send-button"]', box);
+    const editors =
+      "input:not([type=hidden]), textarea, [contenteditable]:not([contenteditable=false])";
+    const field = input.matches(editors) ? input : one(editors, input);
+    const plain =
+      field instanceof HTMLTextAreaElement ||
+      (field instanceof HTMLInputElement && field.type === "text");
+    const disabled = "[inert], [aria-hidden=true], [aria-disabled=true], :disabled";
     if (
-      field.disabled ||
+      (!plain && !field.isContentEditable) ||
       field.readOnly ||
-      field.form !== form ||
-      send.form !== form ||
-      fields.some((el) => el !== field && (el.value ?? el.textContent).trim())
+      field.closest(disabled) ||
+      field.closest("[aria-readonly=true]") ||
+      !box.contains(input) ||
+      send.closest(disabled) ||
+      !send.matches("button, [role=button], input[type=submit], input[type=button], div, span") ||
+      send.contains(field) ||
+      field.contains(send) ||
+      box.closest('[role=dialog], .PMTabContents, .PmTabContents, [data-testid="pm-chat"]') ||
+      field.closest(".inputDiv") !== box ||
+      send.closest(".inputDiv") !== box
+    )
+      throw Error(t("Open the public room chat", "Откройте общий чат комнаты"));
+    if (
+      plain
+        ? field.value !== expected
+        : field.textContent !== expected ||
+          [...field.children].some((child) => child.tagName !== "BR")
     )
       throw Error(
-        t("Check the form fields and the tip message", "Проверьте поля формы и текст сообщения"),
+        t("Chat contains a draft or the text changed", "В чате есть черновик или текст изменился"),
       );
-    return { field, send, form };
+    return { box, field, send, plain };
   }
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  async function useForm(amount, guard, onAttempt) {
-    if (location.protocol !== "https:") throw Error(t("Test mode only", "Только тест"));
+  async function sendChatTip(amount, guard, onAttempt) {
+    if (!whole(amount, 999999)) throw Error(t("Invalid tip amount", "Недопустимая сумма чаевых"));
     guard();
-    if (all("#SplitModeTipCallout").length)
-      throw Error(t("Close the open tip form first", "Сначала закройте открытую форму"));
-    const opener = one("#sendTipButton");
-    if (opener.matches(":disabled,[aria-disabled=true],[type=submit]") || opener.closest("form"))
-      throw Error(t("Cannot open the tip form", "Открытие формы недоступно"));
-    const start = performance.now();
-    opener.click();
-    do {
-      await pause(50);
-      guard();
-      if (performance.now() - start > 1600)
-        throw Error(t("Timed out waiting for the form", "Форма не открылась вовремя"));
-    } while (!all("#SplitModeTipCallout form").length);
-    const { field, send, form } = inspectForm();
-    if (amount === null) return;
-    const value = String(amount);
+    const { box, field, send, plain } = inspectChat();
+    const command = "/tip " + amount;
+    if (plain && field.maxLength >= 0 && field.maxLength < command.length)
+      throw Error(t("Chat input is too short", "Команда не помещается в поле чата"));
+    const started = performance.now();
     let interrupted = false,
       edited = false,
-      attempted = false;
-    const events = ["pointerdown", "keydown", "submit", "click", "input"];
-    const interrupt = (e) => {
-      if (e.type === "input" && !e.isTrusted) return;
-      if (e.type === "input" && e.target === field) edited = true;
+      clicked = false;
+    const read = () => (plain ? field.value : field.textContent);
+    function write(text) {
+      if (plain) {
+        const proto =
+          field instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, "value").set.call(field, text);
+      } else field.textContent = text;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    const events = [
+      "pointerdown",
+      "keydown",
+      "submit",
+      "click",
+      "beforeinput",
+      "input",
+      "compositionstart",
+    ];
+    const interrupt = (event) => {
+      if (event.type === "input" && !event.isTrusted) return;
+      const inField = event.target instanceof Node && field.contains(event.target);
+      if (event.type === "input" && inField) edited = true;
       interrupted = true;
-    };
-    const setValue = (text) => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, text);
-      for (const type of ["input", "change"])
-        field.dispatchEvent(new Event(type, { bubbles: true }));
+      // A helper must not send our temporary command during preparation.
+      if (
+        !clicked &&
+        ((event.type === "submit" && event.target === field.form) ||
+          (event.type === "click" && event.target instanceof Node && send.contains(event.target)) ||
+          (event.type === "keydown" && event.key === "Enter" && inField))
+      ) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
     };
     for (const type of events) window.addEventListener(type, interrupt, true);
     try {
-      setValue(value);
-      await pause(100);
+      write(command);
+      await pause(70);
       guard();
-      const current = inspectForm();
+      const current = inspectChat(command);
       if (
+        interrupted ||
         current.field !== field ||
+        current.box !== box ||
         current.send !== send ||
-        current.form !== form ||
-        field.value !== value ||
-        !field.validity.valid ||
-        send.matches(":disabled,[aria-disabled=true]") ||
-        performance.now() - start > 2000 ||
-        interrupted
+        (plain && !field.validity.valid) ||
+        performance.now() - started > 1000
       )
-        throw Error(t("Input interrupted or amount rejected", "Ввод прерван или сумма не принята"));
+        throw Error(t("Chat input interrupted", "Ввод в чат прерван"));
       guard();
-      onAttempt?.();
-      attempted = true;
-      send.click(); // Never retry, even if no acknowledgement is visible.
+      onAttempt();
+      clicked = true;
+      send.click();
+      // Only release focus that the site moved synchronously to this composer.
+      if (document.activeElement === field && !read()) field.blur();
+      if (read() || !field.isConnected)
+        throw Error(
+          t(
+            "Chat did not clear the command. Check your balance",
+            "Чат не очистил команду. Проверьте баланс",
+          ),
+        );
     } finally {
       for (const type of events) window.removeEventListener(type, interrupt, true);
-      if (!attempted && !edited && field.isConnected && field.value === value) setValue("");
+      // Never leave a pending /tip in the composer for a later Enter key.
+      // Preserve manual edits, including whitespace and rich-text drafts.
+      if (
+        !edited &&
+        read() === command &&
+        (plain || [...field.children].every((child) => child.tagName === "BR"))
+      )
+        write("");
     }
   }
 
@@ -904,7 +940,8 @@
     main.addEventListener("click", (e) => {
       if (!e.isTrusted || !e.detail) return;
       const focused = main.getRootNode().activeElement;
-      if (focused?.matches("button,summary,a,#grip")) focused.blur();
+      // Opening a dialog may already have moved focus to its Cancel button.
+      if (focused?.matches("button,summary,a,#grip") && focused.contains(e.target)) focused.blur();
     });
     let drag, zoom, margin, width, height;
     function position(left, top) {
@@ -1141,7 +1178,7 @@
       refreshTarget,
       hiddenPanel,
       controlsReady,
-      canArm: () => !main.hidden && $("fullscreenNote").hidden && controlsReady(),
+      canArm: () => !main.hidden && controlsReady(),
       current: () => ({ ...prefs }),
       settings,
       restore(settings) {
@@ -1324,10 +1361,17 @@
         .mini #grip{display:flex;flex:none}
         .mini #mode,.mini #room,.mini section,.mini #view{display:none}
         .mini header{box-shadow:none}
-        #config{color-scheme:dark;color:#f7f5ff;background:#171720;border:1px solid #535064;
+        #config,#livePrompt{color-scheme:dark;color:#f7f5ff;background:#171720;border:1px solid #535064;
           padding:18px;border-radius:16px;width:min(470px,calc(100vw - 24px));max-height:calc(100dvh - 32px);
           overflow:auto;overscroll-behavior:contain;font:14px/1.45 system-ui,sans-serif;box-shadow:0 14px 60px #0009}
-        #config::backdrop{background:#090812a1}
+        #config::backdrop,#livePrompt::backdrop{background:#090812a1}
+        #livePrompt{width:min(396px,calc(100vw - 24px));overflow-wrap:anywhere}
+        #livePrompt h3{font-size:18px;margin:0 0 12px}
+        #liveRoom{color:#ffc3a6;font-weight:700}
+        #liveTerms{padding:10px 12px;background:#272236;border-radius:10px;font-weight:600}
+        #liveBudget{display:block;color:#98ecd5;margin-top:5px;font-variant-numeric:tabular-nums}
+        #livePrompt .actions{margin:14px 0 0}
+        #confirmLive{background:#843b26;border-color:#e99366;color:#fff0e7}
         #config h3{font-size:17px;margin:0}
         #config .actions{margin:12px 0}
         #preview{padding:10px 12px;background:#262236;border-radius:10px;max-height:36dvh;
@@ -1407,7 +1451,7 @@
             <button data-layout="ps">PlayStation</button>
           </div>
           <small id="device"></small>
-          <p id="fullscreenNote" hidden>${t("Exit fullscreen to change settings or enable live tips.", "Полноэкранное видео · для настроек и включения отправки выйдите из полного экрана.")}</p>
+          <p id="fullscreenNote" hidden>${t("Video captures clicks? Alt+Y opens confirmation or disables live tips.", "Если видео забирает клики, Alt+Y открывает подтверждение или выключает отправку.")}</p>
           <div id="tabs" class="row" hidden>
             <button id="singleTab" aria-pressed="true">${t("Single tips", "Одиночные")}</button>
             <button id="seriesTab" aria-pressed="false">${t("Sequences", "Серии")}</button>
@@ -1427,7 +1471,7 @@
           <p id="singleHelp"></p>
           <p id="switchHelp"></p>
           <p id="panelHelp"></p>
-          <div class="actions" id="options"><button id="session">${t("Session", "Сеанс")}</button><button id="devices">${t("Controllers", "Геймпады")}</button><button id="settings">${t("Profiles", "Профили")}</button><button id="transfer">${t("Import / export", "Импорт / экспорт")}</button><button id="probe">${t("Check form", "Проверка формы")}</button></div>
+          <div class="actions" id="options"><button id="session">${t("Session", "Сеанс")}</button><button id="devices">${t("Controllers", "Геймпады")}</button><button id="settings">${t("Profiles", "Профили")}</button><button id="transfer">${t("Import / export", "Импорт / экспорт")}</button><button id="probe">${t("Check chat", "Проверка чата")}</button></div>
           <div class="actions"><button id="arm">${t("Enable live tips", "Включить отправку")}</button></div>
           <p id="safety">${t("Test mode spends no tokens. Esc cancels a selection. Switching tabs disables live tips.", "В тесте списаний нет. Esc отменяет выбор. Смена вкладки выключает отправку.")}</p>
           <details id="updates" hidden>
@@ -1464,6 +1508,13 @@
           <div class="actions"><button id="back">${t("Back", "Назад")}</button><button id="remove">${t("Delete", "Удалить")}</button><button id="save">${t("Save", "Сохранить")}</button></div></footer>
         </section>
       </main>
+      <dialog id="livePrompt" aria-labelledby="liveTitle" aria-describedby="liveTerms liveWarning">
+        <h3 id="liveTitle">${t("Enable real tips for ", "Включить реальные чаевые для ")}<span id="liveRoom"></span>?</h3>
+        <div id="liveTerms"><span id="liveLimit"></span><span id="liveBudget"></span></div>
+        <p id="liveWarning">${t("TipPad sends /tip in public chat. The threshold applies to the full sequence. The controller stays active with the panel hidden in fullscreen.", "TipPad отправляет /tip в общий чат. Порог действует на всю серию. В полном экране геймпад работает и при скрытой панели.")}</p>
+        <p>${t("Double-click a stick or switch tabs to turn off live tips.", "Дважды нажмите стик или смените вкладку, чтобы выключить отправку.")}</p>
+        <div class="actions"><button id="cancelLive" autofocus>${t("Cancel", "Отмена")}</button><button id="confirmLive">${t("Enable", "Включить")}</button></div>
+      </dialog>
       <dialog id="config" aria-labelledby="configTitle">
         <h3 id="configTitle">${t("Transfer settings", "Перенос настроек")}</h3>
         <p>${t("Exports include room names, amounts, thresholds, sequences, layout, language, session and panel settings. Keep this file private.", "Экспорт включает имена комнат, суммы, пороги, серии, раскладку, язык, настройки сеанса и панели. Храните файл в надёжном месте.")}</p>
@@ -1590,6 +1641,8 @@
       editingSlot = 0,
       stoppedRun = false;
     const gesture = panelGesture();
+    const prompt = $("livePrompt");
+    let resolvePrompt;
     const notice = $("notice");
     let noticeUntil = 0,
       transitioned = false;
@@ -1619,6 +1672,7 @@
     }
     function stop(message, keepLive = false) {
       ++epoch;
+      finishPrompt(false);
       const wasLive = live;
       live = live && keepLive === true;
       if (wasLive && !live) {
@@ -1656,8 +1710,8 @@
       if (busy && (!active || active.sending || active.awaiting)) {
         stop(
           t(
-            "Sending stopped · check the form and balance",
-            "Отправка остановлена · проверьте форму и баланс",
+            "Sending stopped · check chat and balance",
+            "Отправка остановлена · проверьте чат и баланс",
           ),
         );
         return;
@@ -2641,25 +2695,48 @@
         "Тренировка · отправка недоступна",
       );
     }
-    click("arm", async () => {
+    // Browser alerts may be suppressed behind a fullscreen player. A modal
+    // inside our shadow root also works above native video in the top layer.
+    function finishPrompt(accepted) {
+      const resolve = resolvePrompt;
+      if (!resolve) return;
+      resolvePrompt = undefined;
+      if (prompt.open) prompt.close();
+      resolve(accepted);
+    }
+    click("cancelLive", () => finishPrompt(false));
+    click("confirmLive", () =>
+      finishPrompt(prompt.open && visible(prompt) && view.canArm() && focused()),
+    );
+    prompt.oncancel = (e) => {
+      e.preventDefault();
+      finishPrompt(false);
+    };
+    prompt.onclose = () => {
+      if (!prompt.open) finishPrompt(false);
+    };
+    function askToEnable(limit) {
+      $("liveRoom").textContent = name;
+      $("liveLimit").textContent = limit;
+      $("liveBudget").textContent = $("budget").textContent;
+      prompt.showModal();
+      $("cancelLive").focus({ preventScroll: true });
+      return new Promise((resolve) => {
+        resolvePrompt = resolve;
+      });
+    }
+    async function toggleLive() {
       if (demo || name === starter || !view.canArm()) return;
       $("updates").open = false;
       if (live) return stop(t("Live tips disabled", "Отправка выключена"));
       if (arming) return;
       arming = true;
       try {
-        if (
-          busy ||
-          !machine ||
-          !padKey ||
-          !focused() ||
-          !receiver(name) ||
-          all("#SplitModeTipCallout").length
-        )
+        if (busy || !machine || !padKey || !focused() || !receiver(name) || !usable())
           return status(
             t(
-              "Check the room and controller. Close the tip form.",
-              "Проверьте комнату и геймпад. Закройте форму Tip.",
+              "Check the room, controller and input focus.",
+              "Проверьте комнату, геймпад и фокус ввода.",
             ),
           );
         snapshot = JSON.stringify(profile);
@@ -2687,22 +2764,10 @@
             tokenCount(profile.limit) +
             t(".", " включительно.")
           : t("Every amount requires confirmation.", "Каждая сумма требует подтверждения.");
-        if (
-          !confirm(
-            t("Enable real tips for ", "Включить реальные чаевые для ") +
-              name +
-              "?\n" +
-              limit +
-              "\n" +
-              $("budget").textContent +
-              t(
-                "\nThe threshold applies to the full sequence total. In fullscreen the controller works even with the panel hidden. Double-click a stick to disable live tips. Switching tabs disables live tips.",
-                "\nДля серий учитывается общая сумма. В полном экране геймпад работает и при скрытой панели. Двойное нажатие стика выключит отправку. При смене вкладки отправка отключится.",
-              ),
-          )
-        )
-          return;
+        const chat = inspectChat();
+        if (!(await askToEnable(limit)) || disposed || ticket !== epoch) return;
         await session.exclusive(() => {
+          const current = inspectChat();
           if (
             disposed ||
             ticket !== epoch ||
@@ -2714,7 +2779,9 @@
             !unchanged() ||
             readSpend() !== total ||
             JSON.stringify(settings) !== JSON.stringify(prefsControl) ||
-            all("#SplitModeTipCallout").length ||
+            current.field !== chat.field ||
+            current.send !== chat.send ||
+            current.box !== chat.box ||
             !receiver(name) ||
             !padKey ||
             identity(readPad()) !== padKey
@@ -2737,7 +2804,8 @@
       } finally {
         arming = false;
       }
-    });
+    }
+    click("arm", toggleLive);
     function pauseSeries() {
       const run = active;
       if (!run) return;
@@ -2877,6 +2945,8 @@
             throw Error(t("An input field or dialog is active", "Активно поле ввода или диалог"));
           const checkStep = () => {
             guard();
+            if (!usable())
+              throw Error(t("An input field or dialog is active", "Активно поле ввода или диалог"));
             if (run.real && balance() !== expected)
               throw Error(t("Balance changed", "Баланс изменился"));
           };
@@ -2884,7 +2954,7 @@
           $("freeze").disabled = true;
           showRun(t("Step ", "Шаг ") + (run.done + 1) + " · " + tokenCount(step.amount));
           if (run.real) {
-            await useForm(step.amount, checkStep, () => {
+            await sendChatTip(step.amount, checkStep, () => {
               accountAttempt(step.amount);
               run.awaiting = true;
             });
@@ -2903,7 +2973,7 @@
                 throw Error(t("Unexpected balance change", "Неожиданное изменение баланса"));
               if (performance.now() - sentAt > 5000)
                 throw Error(t("No confirmation from the site", "Нет подтверждения на странице"));
-              if (current === expected - step.amount && !all("#SplitModeTipCallout").length) break;
+              if (current === expected - step.amount) break;
               await pause(75);
             }
             run.awaiting = false;
@@ -2928,10 +2998,9 @@
       }
     }
     async function submit(tip, held = null) {
-      const probe = tip === null;
       if (busy || !focused()) return;
       stoppedRun = false;
-      if (live && !probe) {
+      if (live) {
         try {
           checkBudget(tip.amount);
         } catch (e) {
@@ -2939,7 +3008,7 @@
         }
       }
       if (tip?.steps) return play(tip, held);
-      if (!probe && !live)
+      if (!live)
         return status(
           t("Test · ", "Тест · ") +
             tokenCount(tip.amount) +
@@ -2947,20 +3016,23 @@
             tip.label +
             t(" · no charge", " · без списания"),
         );
-      if (probe) stop();
       busy = true;
       const startEpoch = epoch,
         key = padKey;
       const guard = () => {
-        const current = probe ? null : readPad();
-        if (!probe) checkBudget(tip.amount);
+        const current = readPad();
+        checkBudget(tip.amount);
         if (
           disposed ||
           epoch !== startEpoch ||
           !focused() ||
           performance.now() - lastFrame > 300 ||
           !receiver(name) ||
-          (!probe && (!live || !key || identity(current) !== key || stickPressed(current)))
+          !usable() ||
+          !live ||
+          !key ||
+          identity(current) !== key ||
+          stickPressed(current)
         )
           throw Error(
             t(
@@ -2970,39 +3042,36 @@
           );
       };
       try {
-        await useForm(
-          probe ? null : tip.amount,
-          guard,
-          probe ? undefined : () => accountAttempt(tip.amount),
-        );
+        await sendChatTip(tip.amount, guard, () => accountAttempt(tip.amount));
         if (epoch !== startEpoch) return;
-        if (probe)
-          status(
-            t(
-              "Fields found. Nothing sent. Close the tip form.",
-              "Поля найдены. Без отправки. Закройте форму Tip.",
-            ),
-          );
-        else {
-          reportAttempt(
-            t("Clicked Send Tip · ", "Нажата Send Tip · ") +
-              tokenCount(tip.amount) +
-              t(" · check the result on the site", " · проверьте результат на сайте"),
-          );
-        }
+        reportAttempt(
+          t("Sent /tip to chat · ", "Команда /tip передана в чат · ") +
+            tokenCount(tip.amount) +
+            t(" · check the result on the site", " · проверьте результат на сайте"),
+        );
       } catch (e) {
         if (epoch === startEpoch)
           stop(
             t("Stopped · ", "Стоп · ") +
               e.message +
-              t(". Check the form on the site.", ". Проверьте форму на сайте."),
+              t(". Check chat and balance.", ". Проверьте чат и баланс."),
           );
       } finally {
         busy = false;
         machine?.reset();
       }
     }
-    click("probe", () => submit(null));
+    click("probe", () => {
+      if (live || busy || arming || demo) return;
+      stop();
+      try {
+        if (!focused() || !receiver(name)) throw Error(t("Check the room", "Проверьте комнату"));
+        inspectChat();
+        status(t("Chat ready · nothing typed or sent", "Чат готов · без ввода и отправки"));
+      } catch (e) {
+        status(e.message);
+      }
+    });
     const abort = () => {
       gesture.reset();
       if (stoppedRun && !active && !live && !arming) {
@@ -3013,6 +3082,24 @@
     };
     const cancel = (e) => {
       if (e.key === "Escape") abort();
+      if (
+        e.isTrusted &&
+        !e.repeat &&
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        e.code === "KeyY" &&
+        document.fullscreenElement &&
+        view.canArm() &&
+        !prompt.open &&
+        !$("panel").hidden &&
+        (live || (!arming && usable() && !$("arm").disabled))
+      ) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        void toggleLive();
+      }
     };
     const disconnect = ({ gamepad }) => {
       if (gamepad && !compatible(gamepad) && identity(gamepad) !== padKey) return;
@@ -3045,6 +3132,8 @@
       if (disposed) return;
       try {
         view.refreshTarget();
+        if (resolvePrompt && (!focused() || !view.canArm() || !receiver(name) || !visible(prompt)))
+          abort();
         const screenChange = transitioned;
         transitioned = false;
         if (!notice.hidden && now >= noticeUntil && !busy && !machine?.pending)
@@ -3083,7 +3172,7 @@
         lastFrame = now;
         if (active && pad) scanRun(active, pad);
         else if (busy && live && pad && stickPressed(pad))
-          stop(t("Stopped · check the form and balance", "Стоп · проверьте форму и баланс"));
+          stop(t("Stopped · check chat and balance", "Стоп · проверьте чат и баланс"));
         const info = !pad
           ? padIssue
           : layout.title +
@@ -3122,7 +3211,7 @@
         } else machine.step(now, pad.buttons);
         main.classList.toggle("attention", Boolean(machine?.pending || busy || now < cooldown));
       } catch {
-        stop(t("Cannot access the Gamepad API or form", "Нет доступа к Gamepad API или форме"));
+        stop(t("Cannot access the Gamepad API or chat", "Нет доступа к Gamepad API или чату"));
       }
       requestAnimationFrame(frame);
     }
