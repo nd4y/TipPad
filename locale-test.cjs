@@ -7,7 +7,7 @@ const { chromium } = require("playwright");
 const yaml = require("yaml");
 const { version } = require("./package.json");
 
-// Only a synthetic room is served. The fixture has no payment form.
+// Only a synthetic room is served. The fixture never contacts a chat server.
 function fixture(version) {
   const attach = Element.prototype.attachShadow;
   Element.prototype.attachShadow = function () {
@@ -16,9 +16,24 @@ function fixture(version) {
   window.GM_info = { script: { version } };
   window.GM_getValue = (key, fallback) => JSON.parse(localStorage.getItem(key)) ?? fallback;
   window.GM_setValue = (key, value) => localStorage.setItem(key, JSON.stringify(value));
-  window.confirm = (message) => {
-    window.promptText = message;
-    return true;
+  window.confirm = () => {
+    throw Error("Unexpected native confirmation");
+  };
+  const chat = document.querySelector('[data-testid="chat-input"]');
+  const proto = HTMLTextAreaElement.prototype;
+  const value = Object.getOwnPropertyDescriptor(proto, "value");
+  Object.defineProperty(proto, "value", {
+    ...value,
+    set(text) {
+      if (this === chat && text) localStorage.setItem("unexpectedChatInput", text);
+      value.set.call(this, text);
+    },
+  });
+  document.querySelector('[data-testid="send-button"]').onclick = () => {
+    if (!/^\/tip [1-9]\d*$/.test(chat.value)) throw Error("Invalid chat command");
+    chat.value = "";
+    chat.focus();
+    throw Error("Unexpected chat send during language test");
   };
   navigator.getGamepads = () =>
     ["Keychron Link", "Xbox Elite Wireless Controller Series 2"].map((id, index) => ({
@@ -142,12 +157,25 @@ async function run(page) {
   await page.click("#discard");
   await page.click("#singleTab");
 
+  await page.click("#probe");
+  await checkEnglish(page);
   await page.click("#arm");
-  await page.locator("#mode").filter({ hasText: "LIVE" }).waitFor();
-  const prompt = await page.evaluate(() => window.promptText);
+  await page.waitForSelector("#livePrompt");
+  assert.equal(await page.innerText("#mode"), "TEST");
+  const prompt = await page.innerText("#livePrompt");
   assert.match(prompt, /sample_room/);
+  assert.match(prompt, /\b15\b/);
   assert.match(prompt, /300/);
   assert.doesNotMatch(prompt, /\p{Script=Cyrillic}/u);
+  await checkEnglish(page);
+  await page.click("#cancelLive");
+  await page.waitForSelector("#livePrompt", { state: "hidden" });
+  assert.equal(await page.innerText("#mode"), "TEST");
+  assert.equal(await page.evaluate(() => GM_getValue("sessionOwner.v1", null)), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem("unexpectedChatInput")), null);
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await page.locator("#mode").filter({ hasText: "LIVE" }).waitFor();
   await checkEnglish(page);
   await page.click("#view");
   assert.equal(await page.innerText("#mode"), "TEST");
@@ -211,6 +239,7 @@ async function run(page) {
   assert.equal(await page.inputValue("#language"), "en");
   assert.equal(await page.innerText("#mode"), "TEST");
   assert(await page.locator("main").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  assert.equal(await page.evaluate(() => localStorage.getItem("unexpectedChatInput")), null);
 }
 
 async function test() {
@@ -228,7 +257,11 @@ async function test() {
       route.request().url() === "https://fixture.invalid/sample_room/"
         ? route.fulfill({
             contentType: "text/html",
-            body: '<span data-testid="roomSubject-roomName">sample_room</span>',
+            body:
+              '<span data-testid="roomSubject-roomName">sample_room</span>' +
+              '<div id="ChatTabContainer"><div class="ChatTabContents"><div class="inputDiv">' +
+              '<textarea data-testid="chat-input"></textarea>' +
+              '<button data-testid="send-button" type="button">Send</button></div></div></div>',
           })
         : route.abort(),
     );

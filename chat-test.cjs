@@ -1,0 +1,244 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+function setup(kind) {
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function () {
+    return attach.call(this, { mode: "open" });
+  };
+  const data = {
+    "panelView.v1": { fullscreen: true },
+    "roomProfiles.v1": [
+      ["sample_room", { limit: 15, slots: Array.from({ length: 12 }, () => [2, "Sample", 0]) }],
+    ],
+  };
+  window.GM_getValue = (key, fallback) => structuredClone(data[key] ?? fallback);
+  window.GM_setValue = (key, value) => {
+    data[key] = structuredClone(value);
+  };
+  navigator.getGamepads = () => [
+    {
+      id: "Xbox Wireless Controller",
+      connected: true,
+      mapping: "standard",
+      index: 0,
+      buttons: Array.from({ length: 17 }, (_, i) => {
+        const pressed = !i && !!window.down;
+        return { pressed, value: +pressed };
+      }),
+    },
+  ];
+  const tab = document.querySelector(".ChatTabContents");
+  const area = tab.querySelector(".inputDiv");
+  const send = tab.querySelector('[data-testid="send-button"]');
+  let field = tab.querySelector("textarea");
+  if (kind === "text") {
+    field.outerHTML = '<input type="text" data-testid="chat-input">';
+    field = area.querySelector("input");
+  }
+  if (kind === "editable" || kind === "wrapped") {
+    const editor = '<div contenteditable="true" style="min-height:22px"';
+    field.outerHTML =
+      kind === "wrapped"
+        ? '<div data-testid="chat-input">' + editor + "><br></div></div>"
+        : editor + ' data-testid="chat-input"></div>';
+    field = area.querySelector("[contenteditable]");
+  }
+  if (kind === "pm") tab.className = "PMTabContents";
+  if (kind === "secondChat") {
+    const other = tab.cloneNode(true);
+    other.className = "PMTabContents";
+    tab.after(other);
+  }
+  if (kind === "duplicate") tab.after(tab.cloneNode(true));
+  if (kind === "twoFields") field.after(field.cloneNode(true));
+  if (kind === "twoButtons") send.after(send.cloneNode(true));
+  if (kind === "readonly") field.readOnly = true;
+  if (kind === "disabled") field.disabled = true;
+  if (kind === "spaces") field.value = "  ";
+  if (kind === "draft") field.value = "Draft";
+  if (kind === "blocked") send.disabled = true;
+  window.changes = [];
+  window.clicked = [];
+  window.readChat = () => field.value ?? field.textContent;
+  document.addEventListener(
+    "input",
+    (e) => {
+      if (!area.contains(e.target)) return;
+      window.changes.push(readChat());
+      if (!readChat()) return;
+      if (kind === "replace") field.replaceWith(field.cloneNode());
+      if (kind === "switch") tab.className = "PMTabContents";
+      if (kind === "composition")
+        field.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+      if (kind === "focus") field.focus();
+    },
+    true,
+  );
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (!e.target.matches('[data-testid="send-button"]')) return;
+      window.clicked.push([readChat(), GM_getValue("sessionSpend.v1", 0)]);
+      if (kind === "stuck") return;
+      if (field.isContentEditable) field.textContent = "";
+      else field.value = "";
+      field.focus();
+    },
+    true,
+  );
+}
+
+async function run(page) {
+  const url = "https://fixture.invalid/sample_room/";
+  await page.route("**/*", (route) =>
+    route.request().url() === url
+      ? route.fulfill({
+          contentType: "text/html",
+          body:
+            '<span data-testid="roomSubject-roomName">sample_room</span>' +
+            '<span data-testid="header-token-balance">500 tokens</span>' +
+            '<div id="ChatTabContainer"><div class="ChatTabContents"><div class="inputDiv">' +
+            '<textarea data-testid="chat-input"></textarea><button data-testid="send-button" type="button">Send</button></div></div></div>',
+        })
+      : route.abort(),
+  );
+  async function load(kind) {
+    await page.goto(url);
+    await page.evaluate(setup, kind);
+    await page.addScriptTag({ path: path.join(__dirname, "TipPad.user.js") });
+    await page.waitForSelector("#arm:enabled");
+  }
+  const state = () =>
+    page.evaluate(() => ({
+      value: readChat(),
+      inputs: window.changes,
+      sent: window.clicked,
+      spent: GM_getValue("sessionSpend.v1", 0),
+    }));
+  const mode = (text) => page.locator("#mode").filter({ hasText: text }).waitFor();
+  const ready = () => page.locator("#status").filter({ hasText: /Chat ready/i });
+  async function tap() {
+    await page.waitForTimeout(280);
+    await page.evaluate(() => (window.down = true));
+    await page.waitForTimeout(135);
+    await page.evaluate(() => (window.down = false));
+  }
+  for (const kind of [
+    "pm",
+    "secondChat",
+    "duplicate",
+    "twoFields",
+    "twoButtons",
+    "readonly",
+    "disabled",
+    "spaces",
+    "draft",
+    "blocked",
+  ]) {
+    await load(kind);
+    const before = await state();
+    await page.click("#probe");
+    assert.equal(await ready().count(), 0, kind);
+    await page.click("#arm");
+    assert(await page.isHidden("#livePrompt"), kind);
+    assert.equal(await page.innerText("#mode"), "TEST", kind);
+    assert.deepEqual(await state(), before, kind);
+  }
+  const interruptions = ["replace", "switch", "composition", "focus"];
+  for (const kind of ["textarea", "text", "editable", "wrapped", ...interruptions, "stuck"]) {
+    await load(kind);
+    const before = await state();
+    await page.click("#probe");
+    await ready().waitFor();
+    assert.deepEqual(await state(), before, kind);
+    await page.click("#arm");
+    await page.click("#confirmLive");
+    await mode("LIVE");
+    await tap();
+    if (interruptions.includes(kind) || kind === "stuck") {
+      await mode("TEST");
+    } else {
+      await page.waitForFunction(() => window.clicked.length > 0);
+    }
+    const result = await state();
+    const attempted = !interruptions.includes(kind);
+    assert.deepEqual(result.sent, attempted ? [["/tip 2", 2]] : [], kind);
+    assert.equal(result.spent, attempted ? 2 : 0, kind);
+    if (kind !== "replace" && kind !== "switch") assert.equal(result.value, "", kind);
+  }
+  await load("textarea");
+  await page.evaluate(async () => {
+    const player = document.body.appendChild(document.createElement("video"));
+    const ready = new Promise((resolve) =>
+      document.addEventListener("fullscreenchange", () => resolve(), { once: true }),
+    );
+    await player.requestFullscreen();
+    await ready;
+  });
+  await page.waitForSelector("main");
+  await page.keyboard.press("Alt+y");
+  await page.waitForSelector("#livePrompt");
+  assert(await page.locator("#cancelLive").evaluate((el) => el.matches(":focus")));
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#livePrompt", { state: "hidden" });
+  await mode("TEST");
+  await page.keyboard.press("Alt+y");
+  await page.waitForSelector("#livePrompt");
+  assert.match(await page.innerText("#livePrompt"), /sample_room/);
+  if (process.env.TIPPAD_SHOTS)
+    await page
+      .locator("#livePrompt")
+      .screenshot({ path: path.join(process.env.TIPPAD_SHOTS, "live-en.png") });
+  await page.click("#confirmLive");
+  await mode("LIVE");
+  await page.keyboard.press("Alt+y");
+  await mode("TEST");
+  assert.deepEqual(await state(), { value: "", inputs: [], sent: [], spent: 0 });
+  await page.evaluate(() => document.exitFullscreen());
+  await page.evaluate(() =>
+    document.body.appendChild(document.createElement("div")).requestFullscreen(),
+  );
+  await page.click("#view");
+  await page.locator("#language").press("ArrowDown");
+  await mode("ТЕСТ");
+  await page.click("#doneView");
+  await page.click("#arm");
+  await page.waitForSelector("#livePrompt");
+  if (process.env.TIPPAD_SHOTS)
+    await page
+      .locator("#livePrompt")
+      .screenshot({ path: path.join(process.env.TIPPAD_SHOTS, "live.png") });
+  await page.keyboard.press("Tab");
+  assert(await page.locator("#confirmLive").evaluate((el) => el.matches(":focus")));
+  await page.keyboard.press("Enter");
+  await mode("ТОКЕНЫ");
+  await page.click("#arm");
+  await mode("ТЕСТ");
+  await page.evaluate(() => document.exitFullscreen());
+}
+
+async function test() {
+  const browser = await chromium.launch({ executablePath: process.env.TIPPAD_BROWSER });
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1050, height: 900 },
+      serviceWorkers: "block",
+    });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await run(page);
+    assert.deepEqual(errors, []);
+    console.log("Public chat safety, single attempts and fullscreen shortcut passed");
+  } finally {
+    await browser.close();
+  }
+}
+test().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

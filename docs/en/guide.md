@@ -4,7 +4,7 @@
 
 ## Interface language
 
-TipPad 1.9.0 defaults to English regardless of your browser language. To switch to Russian, open **Panel settings** using the sliders in the header, then select **Language** → **Русский**. To switch back, open **Настройки панели** and select **Язык** → **English**.
+TipPad defaults to English regardless of your browser language. To switch to Russian, open **Panel settings** using the sliders in the header, then select **Language** → **Русский**. To switch back, open **Настройки панели** and select **Язык** → **English**.
 
 The change takes effect immediately. Violentmonkey saves it for all rooms. In the offline demo it lasts until you reload the page. Your custom labels and sequence names stay as written. After switching languages, TipPad is in practice mode (**TEST** in English, **ТЕСТ** in Russian).
 
@@ -60,15 +60,16 @@ Violentmonkey remembers the position, scale, idle opacity, fullscreen visibility
 
 **You can still spend tokens while the panel is hidden.** Live sending stays on when you enter or leave fullscreen, even if the browser expands just the video. Switching from **TEST** to **LIVE** still requires your confirmation.
 
-1. In the normal room view, choose whether to show the panel under **Panel settings**. Check the recipient, amounts and threshold. If you want to spend tokens, select **Enable live tips**, confirm and check for **LIVE**. Otherwise stay in **TEST**.
-2. Release all controller buttons. Use the player's fullscreen button. F11 changes the browser window. When the panel is hidden, a short prompt shows the mode, amount and any required confirmation. A native video player may capture clicks. Exit fullscreen to change settings.
-3. **To turn off live sending with the panel hidden, press and release the same stick twice.** This also works while a confirmation is pending. The panel settings stay unchanged. The browser may use Esc just to exit fullscreen. Check for **TEST** before assuming sending is off.
+1. In **Panel settings**, choose whether to show TipPad in fullscreen. If you want to send tips with the panel hidden, [check chat and enable live tips](#check-chat-and-enable-live-tips) before entering fullscreen. If the panel stays visible, you can select **Enable live tips** and confirm directly in the player.
+2. Release all controller buttons. Use the player's fullscreen button. F11 changes the browser window. When the panel is hidden, a short prompt shows the mode, amount and any required confirmation.
+3. **With the panel visible**, press **Alt+Y** if the browser's video player intercepts clicks. In **TEST**, the shortcut opens TipPad's confirmation prompt with **Cancel** focused. Review the details, press **Tab** to focus **Enable**, then press **Enter** to approve. In **LIVE**, **Alt+Y** turns off live sending.
+4. **To turn off live sending with the panel hidden, press and release the same stick twice.** This also works while a confirmation is pending. The panel settings stay unchanged. The browser may use Esc just to exit fullscreen. Check for **TEST** before assuming sending is off.
 
-Entering or leaving fullscreen stops the current sequence and cancels a pending confirmation. Holding a button across the switch does not complete a tip. Release all buttons and press again.
+Entering or leaving fullscreen stops the current sequence and cancels pending requests to enable live sending or confirm a tip. Holding a button across the switch does not complete a tip. Release all buttons and press again.
 
-If the switch interrupts form entry or a balance check, TipPad turns off live sending. If the outcome is unclear, check the form and your balance on the site before trying again. TipPad never retries automatically.
+If the switch interrupts command entry or a balance check, TipPad turns off live sending. If the outcome is unclear, check your balance on the site. TipPad never retries automatically.
 
-Keep the room tab focused and the same controller connected. TipPad must still be able to verify the recipient and use the site's tip form. If the player hides required controls, exit fullscreen and check the room and mode.
+Keep the room tab focused and the same controller connected. TipPad still needs to verify the recipient and identify the public chat controls. If the player hides required controls, exit fullscreen and check the room, chat and sending mode.
 
 ## Choose a room profile
 
@@ -76,13 +77,25 @@ The script starts in practice mode and checks the visible room name against the 
 
 Violentmonkey stores room names, amounts, labels, thresholds and patterns with this script. Deleting a profile removes its entry from script storage. The practice template is reserved. Demo edits only last until you reload the local page.
 
+## Check chat and enable live tips
+
+![Confirmation with the room, threshold and session budget](../images/live-en.png)
+
+TipPad 1.10.0 uses the [Chaturbate chat command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is a whole number of tokens. For each tip, TipPad enters the command in public room chat and clicks the chat send button once. It never uses the separate tip form or retries a command.
+
+1. In **TEST**, open the room's public chat. Leave the message box empty and move focus out of it. Select **Check chat**. This checks the controls without typing or sending anything.
+2. Select **Enable live tips**. In the TipPad panel, check the recipient, room confirmation threshold and session limit. Choose **Enable** to proceed or **Cancel** to stay in **TEST**. Switching modes or losing focus cancels a pending request.
+3. Look for **LIVE** before using the controller to spend tokens. Leave public chat open and the input empty between tips.
+
+TipPad stops if you have a draft, private messaging is active, it cannot identify a single set of public chat controls or another script changes the command before sending. Save your draft elsewhere if needed. Return to public chat and repeat **Check chat**. If the result of a previous attempt is unclear, check your balance first.
+
 ## Session limit
 
 ![Session limit of 300 tokens and three vibration cues at 60%](../images/session-en.png)
 
 Open **Session** to set a token limit across all rooms. TipPad tracks the total since the last manual reset. The default session limit of **0** allows any total. The room threshold works independently. A threshold of 0 requires confirmation every time.
 
-- TipPad counts the amount of each live tip immediately before attempting **Send Tip**, even with the limit off. **TEST** does not spend tokens or increase the total. An uncertain result still counts. Check actual charges on the site.
+- TipPad counts the amount of each live tip immediately before clicking the chat send button, even with the limit off. **TEST** does not spend tokens or increase the total. An uncertain result still counts. Check actual charges on the site.
 - The whole sequence, including repeats, must fit the remaining allowance before it starts. Each step counts only when attempted. With 20 tokens left, a sequence of 2, 5 and 10 can start. Stopping after the first step leaves 18. With 16 tokens left, the same sequence cannot start.
 - Reloading a tab, turning off live sending, changing the limit, importing settings or updating the script keeps the total. To reset it, select **New session** and confirm. Resetting the counter cannot reverse a payment.
 
@@ -96,7 +109,7 @@ In **Session**, choose a strength from 0% to 100%. The default is 0% (off). You 
 
 ## Sending from one tab
 
-Only one room tab can send at a time. Switching tabs turns off live sending. Check the recipient and select **Enable live tips** manually in the new tab. No tab takes over automatically.
+Only one room tab can send at a time. Switching tabs turns off live sending. Check the recipient and select **Enable live tips** in the new tab, then confirm in TipPad. No tab takes over automatically.
 
 Keep all rooms on the same host in one browser profile. TipPad uses Web Locks for tabs on the same origin (scheme, host and port). Without Web Locks, live sending is blocked and **TEST** remains available.
 
@@ -130,7 +143,7 @@ Use one side at a time. For the last two rows, hold the shoulder button or fully
 | LB/RB or L1/R1 |         3 |         6 |         9 |        12 |
 | LT/RT or L2/R2 |        10 |        30 |        40 |        60 |
 
-Try both sides in practice first. **Check form** opens the site form for inspection without entering an amount. Close it manually. To spend tokens, select **Enable live tips** and check the room, confirmation threshold and session total. **LIVE** indicates live mode. A click on Send Tip is an attempt. Check your account for the result.
+Try both sides in **TEST** first. [Enable live tips](#check-chat-and-enable-live-tips) only when you intend to spend tokens. For a single tip, a click on the chat send button indicates an attempt. Check your balance on the site to verify the charge.
 
 ## Confirm or cancel
 
@@ -146,6 +159,6 @@ Choose **Sequences** or press either stick (LS/RS or L3/R3) for 0.8 seconds and 
 
 The maximum is 100 sends per run. Amounts are integers from 1 to 999999. Intervals are whole seconds from 1 to 3600. The site may impose additional limits. The threshold applies to the sum of all cycles. Confirm the complete cost and verify that the balance is visible. The preview adds up the delays. Actual time includes processing.
 
-Tap a shoulder button (LB/RB or L1/R1) between steps to pause and again to continue. During form preparation this cancels the run. A submitted step still needs a balance check. Any other gamepad button, **Stop** or Esc (if TipPad receives it) stops the run. Stopping cannot undo an attempted payment.
+Tap a shoulder button (LB/RB or L1/R1) between steps to pause and again to continue. During command entry this cancels the run. A submitted step still needs a balance check. Any other gamepad button, **Stop** or Esc (if TipPad receives it) stops the run. Stopping cannot undo an attempted payment.
 
-TipPad requires the form to close and the displayed balance to decrease by the expected amount within five seconds. Any discrepancy stops the sequence without a retry. The displayed balance is only a signal. Avoid concurrent spending and verify uncertain results on the site. Timing does not track other services or device reactions.
+After each command, TipPad waits up to five seconds for the displayed balance to decrease by the expected amount. A timeout or an unexpected balance change stops the sequence without a retry. The displayed balance is only a signal. Avoid concurrent spending and verify uncertain results on the site. Timing does not track other services or device reactions.
