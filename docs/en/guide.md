@@ -73,15 +73,56 @@ Keep the room tab focused and the same controller connected. TipPad still needs 
 
 ## Choose a room profile
 
-The script starts in practice mode and checks the visible room name against the URL. If either is missing, the panel may stay hidden. Open the standard split chat layout. In a new room, open **Profiles**, select **demo_room** and choose **Copy profile**. Check the recipient, edit the threshold and select **Save**. Set a slot to 0 to disable it. A threshold of 0 requires confirmation for every nonzero action.
+The script starts in practice mode and checks the visible room name against the URL. If either is missing, the panel may stay hidden. Open the standard split chat layout. To start with the sample, open **Profiles**, select **demo_room** and choose **Copy profile**. Check the recipient, edit the threshold and select **Save**. You can also [create a profile from the room menu](#toys). Set a slot to 0 to disable it. A threshold of 0 requires confirmation for every nonzero action.
 
 Violentmonkey stores room names, amounts, labels, thresholds and patterns with this script. Deleting a profile removes its entry from script storage. The practice template is reserved. Demo edits only last until you reload the local page.
+
+## Toys
+
+![Example room menu with reaction times and token costs](../images/toys-en.png)
+
+Open **Toys** in TipPad 1.11.0 to see which single tips match a room's reaction menu. You can view the menu without a room profile or VibeMate. Reading it does not send tips.
+
+**Controller buttons still trigger single tips in this view.** Check the button labels next to each reaction. Try them in **TEST** first. In **LIVE**, a press can spend tokens under the usual confirmation rules. A new menu never changes saved assignments automatically.
+
+### Where the menu comes from
+
+TipPad reads text on the page locally. Menu detection makes no network requests and uploads no data.
+
+- **Public chat.** TipPad recognizes certain notices and messages from the broadcaster. It ignores regular viewer messages. A connection status lasts 90 seconds and a reaction menu lasts 10 minutes from detection. Older messages may already be on screen when you open the room.
+- **VibeMate 1.6.2.** When its panel is visible and names the current room, TipPad can read device names and basic reactions there. When the panel disappears, TipPad returns to chat.
+- **Saved profile.** If there is no menu, TipPad can display assignments that have a duration greater than zero. These entries provide no connection status.
+
+Check the source and the time since detection. That time tells you when TipPad saw the text. The event itself may be older. Without a reliable recent status, the connection remains **Unknown**. A menu alone cannot establish a connection. If a warning reports a menu change or a disconnect, review your assignments before tipping.
+
+### Paste a menu
+
+Choose **Paste menu**, enter one row per reaction and select **Read menu**. Separate the token amount, reaction name and duration with `|`.
+
+```text
+2 | Low | 1 s
+99 | Wave | 15 s
+```
+
+Supported reaction names include `Low`, `Medium`, `High`, `Ultra high`, `Earthquake`, `Fireworks`, `Pulse`, `Wave`, `Random` and `Random time`. For `Random`, there is no fixed duration, so TipPad shows no countdown.
+
+Opening the paste box disables live tips and pauses controller input. Close the box after reading the menu. The pasted menu temporarily takes priority. Choose **Auto** in **Toys** to return to automatic detection.
+
+### Compare costs and prepare a profile
+
+The rate in tokens per minute assumes one tip as soon as the previous reaction ends, with no pauses. For a range, TipPad uses the lowest available amount after accounting for exact commands. A 99-token reaction lasting 15 seconds costs `99 × 60 / 15 = 396` tokens per minute at that pace. TipPad marks the lowest rate for the same reaction. This comparison never schedules tips.
+
+1. If you want to keep the previous assignments, [export a YAML backup](#transfer-settings) first.
+2. Select **Preview profile**. An exact command takes priority over a range. For example, if `2` selects Wave and `2-10` selects Low, the first available Low amount is 3. TipPad uses the first available amount from each range and fills the slots with the 12 lowest amounts in ascending order. Unused slots are disabled.
+3. Review the amounts and labels. Select **Save** to replace all 12 single-tip assignments for this room. An existing profile keeps its threshold and sequences. A new profile created from the menu starts with a threshold of 0 (confirm every action) and no sequences. The saved profile is included in the usual YAML export.
+
+TipPad highlights the latest matching reaction and estimates the remaining time from the simulated tip in **TEST** or the chat command in **LIVE**. The timer receives no signal from the device. It cannot confirm a charge or physical response and never changes the amount, confirmation rules or session limit.
 
 ## Check chat and enable live tips
 
 ![Confirmation with the room, threshold and session budget](../images/live-en.png)
 
-TipPad 1.10.0 uses the [Chaturbate chat command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is a whole number of tokens. For each tip, TipPad enters the command in public room chat and clicks the chat send button once. It never uses the separate tip form or retries a command.
+TipPad uses the [Chaturbate chat command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is a whole number of tokens. For each tip, TipPad enters the command in public room chat and clicks the chat send button once. It never uses the separate tip form or retries a command.
 
 1. In **TEST**, open the room's public chat. Leave the message box empty and move focus out of it. Select **Check chat**. This checks the controls without typing or sending anything.
 2. Select **Enable live tips**. In the TipPad panel, check the recipient, room confirmation threshold and session limit. Choose **Enable** to proceed or **Cancel** to stay in **TEST**. Switching modes or losing focus cancels a pending request.
@@ -135,6 +176,8 @@ The YAML field `controls.limit` stores the session limit and `controls.strength`
 
 ## Send one tip
 
+The table shows the sample profile. If you saved a profile from **Toys**, use the amounts shown in your panel.
+
 Use one side at a time. For the last two rows, hold the shoulder button or fully press the trigger before tapping a direction or face button. Release all controls between actions.
 
 | Hold           | ↓ / A / × | → / B / ○ | ← / X / □ | ↑ / Y / △ |
@@ -161,4 +204,4 @@ The maximum is 100 sends per run. Amounts are integers from 1 to 999999. Interva
 
 Tap a shoulder button (LB/RB or L1/R1) between steps to pause and again to continue. During command entry this cancels the run. A submitted step still needs a balance check. Any other gamepad button, **Stop** or Esc (if TipPad receives it) stops the run. Stopping cannot undo an attempted payment.
 
-After each command, TipPad waits up to five seconds for the displayed balance to decrease by the expected amount. A timeout or an unexpected balance change stops the sequence without a retry. The displayed balance is only a signal. Avoid concurrent spending and verify uncertain results on the site. Timing does not track other services or device reactions.
+After each command, TipPad waits up to five seconds for the displayed balance to decrease by the expected amount. A timeout or an unexpected balance change stops the sequence without a retry. The displayed balance is only a signal. Avoid concurrent spending and verify uncertain results on the site. Sequence timing remains independent of the countdown in **Toys**.

@@ -1,0 +1,419 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+const connected = "Lovense Lush 3 connected";
+const levels = [
+  "Lovense levels:",
+  "[2 to 14 tokens] = 1 SECONDS (Low vibrations).",
+  "[15 to 49 tokens] = 5 SECONDS (Low vibrations).",
+  "99 tokens = Wave 15 sec",
+].join("\n");
+const disconnected =
+  "My Lovense toy is disconnected. Tips will now be added to the queue until it reconnects.";
+const disabled = () => [0, "", 0];
+const expected = [
+  [2, "Low", 1],
+  [15, "Low", 5],
+  [99, "Wave", 15],
+  ...Array.from({ length: 9 }, disabled),
+];
+const profile = {
+  limit: 23,
+  slots: [[2, "Small", 0], [15, "Custom", 0], ...Array.from({ length: 10 }, disabled)],
+  patterns: [{ name: "Keep me", line: "2;3", seconds: 2, repeat: 1 }, null, null, null],
+};
+
+function setup({ language, saved }) {
+  const now = Date.now;
+  window.timeOffset = 0;
+  Date.now = () => now() + window.timeOffset;
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function () {
+    return attach.call(this, { mode: "open" });
+  };
+  const data = { "language.v1": language };
+  if (saved) data["roomProfiles.v1"] = [["sample_room", saved]];
+  window.profileWrites = 0;
+  window.GM_getValue = (key, fallback) => structuredClone(data[key] ?? fallback);
+  window.GM_setValue = (key, value) => {
+    if (key === "roomProfiles.v1") window.profileWrites++;
+    data[key] = structuredClone(value);
+  };
+  navigator.getGamepads = () => [
+    {
+      id: "Xbox Wireless Controller",
+      index: 0,
+      connected: true,
+      mapping: "standard",
+      buttons: Array.from({ length: 17 }, (_, i) => {
+        const pressed = window.button === i;
+        return { pressed, value: +pressed };
+      }),
+    },
+  ];
+  const chat = document.querySelector(".ChatTabContents");
+  window.chatEvents = [];
+  for (const event of ["click", "input"]) {
+    chat.addEventListener(event, () => window.chatEvents.push(event), true);
+  }
+  window.messages = (texts, author) => {
+    for (const text of texts) {
+      const row = document.createElement("div");
+      row.dataset.testid = "chat-message";
+      if (author) {
+        const username = row.appendChild(document.createElement("span"));
+        username.dataset.testid = "chat-message-username";
+        username.textContent = author.name + ":";
+        if (author.broadcaster) username.className = "broadcaster";
+        const body = row.appendChild(document.createElement("span"));
+        body.dataset.testid = "chat-message-text";
+        body.textContent = text;
+      } else {
+        const notice = row.appendChild(document.createElement("div"));
+        notice.dataset.testid = "room-notice";
+        const body = notice.appendChild(document.createElement("div"));
+        body.dataset.testid = "room-notice-viewport";
+        body.textContent = text;
+      }
+      chat.insertBefore(row, chat.querySelector(".inputDiv"));
+    }
+  };
+}
+
+async function run(page) {
+  const url = "https://fixture.invalid/sample_room/";
+  await page.route("**/*", (route) =>
+    route.request().url() === url
+      ? route.fulfill({
+          contentType: "text/html",
+          body:
+            '<span data-testid="roomSubject-roomName">sample_room</span>' +
+            '<span data-testid="header-token-balance">500 tokens</span>' +
+            '<div id="ChatTabContainer"><div class="ChatTabContents"><div class="inputDiv">' +
+            '<textarea data-testid="chat-input"></textarea><button data-testid="send-button" type="button">Send</button></div></div></div>',
+        })
+      : route.abort(),
+  );
+  const rules = page.locator("#toyRules .toyRule");
+  async function load({ language = "en", saved = profile, texts = [connected, levels] } = {}) {
+    await page.goto(url);
+    await page.evaluate(setup, { language, saved });
+    await page.evaluate((texts) => window.messages(texts), texts);
+    await page.addScriptTag({ path: path.join(__dirname, "TipPad.user.js") });
+    await page.click("#toysTab");
+    await page.waitForSelector("#toys");
+  }
+  async function noTips() {
+    const result = await page.evaluate(() => ({
+      events: window.chatEvents,
+      draft: document.querySelector('[data-testid="chat-input"]').value,
+      total: GM_getValue("sessionSpend.v1", 0),
+    }));
+    assert.deepEqual(result, { events: [], draft: "", total: 0 });
+  }
+  const saved = () =>
+    page.evaluate(() => new Map(GM_getValue("roomProfiles.v1", [])).get("sample_room"));
+  async function checkMenu() {
+    await rules.nth(2).waitFor();
+    assert.equal(await rules.count(), 3);
+    for (const [i, range, label, perMinute] of [
+      [0, /2\s*[-–]\s*14/, /Low/, /120/],
+      [1, /15\s*[-–]\s*49/, /Low/, /180/],
+      [2, /99/, /Wave/, /396/],
+    ]) {
+      const row = await rules.nth(i).innerText();
+      for (const pattern of [range, label, perMinute]) assert.match(row, pattern);
+    }
+    assert(await rules.nth(0).evaluate((el) => el.classList.contains("best")));
+    assert(!(await rules.nth(1).evaluate((el) => el.classList.contains("best"))));
+  }
+  async function shot(name) {
+    if (!process.env.TIPPAD_SHOTS) return;
+    await page.mouse.move(0, 0);
+    await page
+      .locator("main")
+      .screenshot({ path: path.join(process.env.TIPPAD_SHOTS, name + ".png") });
+  }
+  async function preview(limit, slots = expected) {
+    await page.click("#toyCreate");
+    await page.waitForSelector("#entries");
+    assert.equal(await page.inputValue("#name"), "sample_room");
+    assert.equal(await page.inputValue("#limit"), String(limit));
+    const numbers = await page
+      .locator("#entries input[type=number]")
+      .evaluateAll((els) => els.map((el) => el.valueAsNumber));
+    assert.deepEqual(
+      numbers,
+      slots.map(([n]) => n),
+    );
+    assert.equal(await page.evaluate(() => window.profileWrites), 0);
+  }
+  async function create(limit, slots = expected) {
+    await preview(limit, slots);
+    await page.click("#save");
+    await page.waitForSelector("#editor", { state: "hidden" });
+    const result = await saved();
+    assert.equal(result.limit, limit);
+    assert.deepEqual(result.slots, slots);
+    await noTips();
+    return result;
+  }
+
+  await load();
+  await checkMenu();
+  assert.match(await page.innerText("#toysTab"), /Toys/);
+  assert.match(await page.innerText("#toyState"), /\bConnected\b.*Lush 3/i);
+  assert.match(await rules.nth(0).innerText(), /\bA\b/);
+  assert.match(await rules.nth(1).innerText(), /\bB\b/);
+  assert.match(await rules.nth(2).innerText(), /[–—-]/);
+  await shot("toys-en");
+
+  // A practice tap must only start the estimate for the matching amount.
+  await page.waitForTimeout(300);
+  await page.evaluate(() => (window.button = 1));
+  await page.waitForTimeout(140);
+  await page.evaluate(() => (window.button = null));
+  await page.waitForSelector("#toyRules .toyRule.active");
+  assert(await rules.nth(1).evaluate((el) => el.classList.contains("active")));
+  await page.locator("#toyClock").filter({ hasText: /\d/ }).waitFor();
+  assert.equal(await page.innerText("#mode"), "TEST");
+  await noTips();
+
+  // Later menu updates and disconnects never rewrite a saved profile.
+  await page.evaluate((text) => window.messages([text]), levels.replace("[2 to 14", "[3 to 14"));
+  await rules
+    .first()
+    .filter({ hasText: /3\s*[-–]\s*14/ })
+    .waitFor();
+  await page.waitForSelector("#toyWarning");
+  await page.evaluate((text) => window.messages([text]), disconnected);
+  await page
+    .locator("#toyState")
+    .filter({ hasText: /Disconnected/i })
+    .waitFor();
+  assert(await page.isVisible("#toyWarning"));
+  assert.deepEqual(await saved(), profile);
+  assert.equal(await page.evaluate(() => window.profileWrites), 0);
+  await noTips();
+
+  await load({ language: "ru" });
+  await checkMenu();
+  assert.match(await page.innerText("#toysTab"), /Игрушки/);
+  await shot("toys");
+  await page.setViewportSize({ width: 320, height: 560 });
+  assert(await page.locator("main").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.setViewportSize({ width: 1050, height: 1100 });
+  const updated = await create(profile.limit);
+  assert.deepEqual(updated.patterns, profile.patterns);
+
+  await load({ saved: null, texts: [] });
+  assert(await page.isDisabled("#arm"));
+  await page.evaluate(
+    (texts) => {
+      window.messages(texts, { name: "viewer" });
+      window.messages(texts, { name: "sample_room" });
+      window.messages(texts, { name: "other_room", broadcaster: true });
+    },
+    [connected, levels],
+  );
+  await page.waitForTimeout(1150);
+  assert.equal(await rules.count(), 0, "viewer messages cannot provide toy rules");
+  assert.match(await page.innerText("#toyState"), /Unknown/i);
+  await page.evaluate((texts) => window.messages(texts), [connected, levels]);
+  await checkMenu();
+  assert.equal(await saved(), undefined);
+  await create(0);
+
+  // The same chat nodes stay on screen, but must not refresh their own age.
+  await load();
+  await checkMenu();
+  assert.match(await page.innerText("#toyState"), /Connected/);
+  await page.evaluate(() => (window.timeOffset = 91_000));
+  await page
+    .locator("#toyState")
+    .filter({ hasText: /Unknown/i })
+    .waitFor();
+  assert(await page.isVisible("#toyWarning"));
+  await checkMenu();
+  await page.evaluate(() => (window.timeOffset = 601_000));
+  await rules.first().waitFor({ state: "detached" });
+  assert(await page.isDisabled("#toyCreate"));
+  assert.equal(await page.evaluate(() => window.profileWrites), 0);
+  await noTips();
+
+  // Rebuilding the panel must not re-date old notices.
+  await page.click("#view");
+  await page.locator("#language").press("ArrowDown");
+  await page.locator("#mode").filter({ hasText: "ТЕСТ" }).waitFor();
+  await page.click("#doneView");
+  await page.click("#toysTab");
+  assert.equal(await rules.count(), 0);
+  assert.match(await page.innerText("#toyState"), /неизвестен/);
+
+  await load({
+    texts: [
+      "Is Lovense Lush connected?",
+      "Max users connected",
+      "Lovense levels:\nTip 1-14 LOW 1 second\nTip 15-49 MEDIUM 3 seconds\nPAUSE THE QUEUE for 21 seconds 2 Tokens\n500 | High | 1 min 40 s\n15 с волна 99 токенов\n44 | Random Level 1-4",
+    ],
+  });
+  assert.match(await page.innerText("#toyState"), /Unknown/);
+  assert.match(await page.innerText("#toyUnmatched"), /A.*2/);
+  assert.doesNotMatch(await rules.first().innerText(), /\bA\b/);
+  assert.match(await rules.nth(2).innerText(), /Variable/);
+  await preview(profile.limit, [
+    [1, "Low", 1],
+    [15, "Medium", 3],
+    [44, "Random", 0],
+    [99, "Wave", 15],
+    [500, "High", 100],
+    ...Array.from({ length: 7 }, disabled),
+  ]);
+  await page.click("#back");
+  assert.deepEqual(await saved(), profile);
+  await noTips();
+
+  // Only the current room's broadcaster can supply rules outside a notice.
+  await load({ texts: [] });
+  const special = "Lovense levels:\nTip 1-14 LOW 1 second\nWAVE Pattern 20 seconds 133 Tokens";
+  await page.evaluate((text) => window.messages([text], { name: "viewer" }), special);
+  await page.waitForTimeout(1150);
+  assert.equal(await rules.count(), 0);
+  await page.evaluate(
+    (text) => window.messages([text], { name: "sample_room", broadcaster: true }),
+    special,
+  );
+  await rules.nth(1).waitFor();
+  assert.equal(await rules.count(), 2);
+  assert.match(await rules.first().innerText(), /1\s*[-–]\s*14.*Low.*60/s);
+  assert.match(await rules.nth(1).innerText(), /133.*Wave.*399/s);
+  assert.match(await page.innerText("#toyState"), /Unknown/i);
+  await preview(profile.limit, [
+    [1, "Low", 1],
+    [133, "Wave", 20],
+    ...Array.from({ length: 10 }, disabled),
+  ]);
+
+  // Never save an out-of-date proposal, even if the visible editor has not changed.
+  await page.evaluate((text) => window.messages([text]), levels);
+  await page.click("#save");
+  await page
+    .locator("#error")
+    .filter({ hasText: /Menu changed/i })
+    .waitFor();
+  assert(await page.isVisible("#editor"));
+  assert.equal(await page.evaluate(() => window.profileWrites), 0);
+  assert.deepEqual(await saved(), profile);
+  await noTips();
+
+  await load({ texts: [] });
+  if (await page.isHidden("#toyText"))
+    await page.locator("details:has(#toyText) summary").first().click();
+  await page.fill("#toyText", "2 | Low | 1 s\n15 | Low | 5 s\n99 | Wave | 15 s");
+  await page.click("#toyRead");
+  await rules.nth(2).filter({ hasText: /Wave/ }).waitFor();
+  assert.match(await rules.nth(2).innerText(), /396/);
+  await page.click("#toyReset");
+  await rules.first().waitFor({ state: "hidden" });
+  for (const invalid of [
+    "0 | Low | 1 s",
+    "2 | Low | 0 s",
+    "2 | Low | 1 s\n3 | Low",
+    "2 | Low | 1 s\n2 | Wave | 3 s",
+    "2-10 | Low | 1 s\n10-20 | Wave | 3 s",
+    "10-2 | Low | 1 s",
+    "1 | Low | 1.5 s",
+    "1 | Low | -1 s",
+    "99 Wave 15 s;222 Fireworks 30 s",
+    "2 | Low | 1 s\n88 | Clear queue | 100 s",
+  ]) {
+    await page.fill("#toyText", invalid);
+    await page.click("#toyRead");
+    assert.match(await page.innerText("#toyError"), /Check every line/i, invalid);
+    assert.equal(await rules.count(), 0, invalid);
+    assert(await page.isDisabled("#toyCreate"), invalid);
+  }
+  assert.deepEqual(await saved(), profile);
+  assert.equal(await page.evaluate(() => window.profileWrites), 0);
+  await noTips();
+
+  // An exact command takes precedence over the start of a range.
+  await page.fill("#toyText", "2-10 | Low | 1 s\n2 | Wave | 3 s");
+  await page.click("#toyRead");
+  await rules.nth(1).waitFor();
+  assert.equal(await page.innerText("#toyError"), "");
+  assert.match(await rules.first().innerText(), /Wave.*\bA\b.*40/s);
+  assert.match(await rules.nth(1).innerText(), /→\s*3.*Low.*180/s);
+  await create(profile.limit, [
+    [2, "Wave", 3],
+    [3, "Low", 1],
+    ...Array.from({ length: 10 }, disabled),
+  ]);
+
+  // Read only a widget for this room. Its public shadow root may appear late.
+  await load({ texts: [] });
+  await page.evaluate(() => {
+    const widget = document.body.appendChild(document.createElement("lvs-content-ui"));
+    const root = widget.attachShadow({ mode: "open" });
+    root.innerHTML =
+      '<div class="tip-widget"><div class="tip-widget__title"><b>other_room</b></div>' +
+      '<div class="tip-widget__toy-status">Lush3</div>' +
+      '<div class="tip-widget__rule"><div class="tip-widget__rule-main">40</div>' +
+      '<div class="tip-widget__rule-sub">Gentle · 5s</div></div></div>';
+  });
+  await page.waitForTimeout(1150);
+  assert.equal(await rules.count(), 0, "a different room must be ignored");
+  await page
+    .locator("lvs-content-ui .tip-widget__title b")
+    .evaluate((el) => (el.textContent = "sample_room"));
+  await rules
+    .first()
+    .filter({ hasText: /Gentle/ })
+    .waitFor();
+  assert.match(await rules.first().innerText(), /480/);
+  assert.match(await page.innerText("#toySource"), /VibeMate/i);
+  await page.locator("lvs-content-ui .tip-widget").evaluate((widget) => {
+    const rule = widget.querySelector(".tip-widget__rule").cloneNode(true);
+    rule.querySelector(".tip-widget__rule-main").textContent = "88";
+    rule.querySelector(".tip-widget__rule-sub").innerHTML =
+      '<svg class="special-icon pulse"></svg> · 10s';
+    widget.append(rule);
+    widget.querySelector(".tip-widget__toy-status").outerHTML =
+      '<span class="tip-widget__room-empty">Model has no toy connected.</span>';
+  });
+  await rules.nth(1).filter({ hasText: /Pulse/ }).waitFor();
+  assert.match(await rules.nth(1).innerText(), /528/);
+  assert.match(await page.innerText("#toyState"), /Disconnected/);
+  assert(await page.isVisible("#toyWarning"));
+  await page.locator("lvs-content-ui").evaluate((el) => el.remove());
+  await rules.first().waitFor({ state: "detached" });
+  assert.match(await page.innerText("#toyState"), /Unknown/);
+  assert.deepEqual(await saved(), profile);
+  assert.equal(await page.evaluate(() => window.profileWrites), 0);
+  await noTips();
+}
+
+async function test() {
+  const browser = await chromium.launch({ executablePath: process.env.TIPPAD_BROWSER });
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1050, height: 1100 },
+      serviceWorkers: "block",
+    });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await run(page);
+    assert.deepEqual(errors, []);
+    console.log("Toy menus, trusted sources, practice timer and explicit profile updates passed");
+  } finally {
+    await browser.close();
+  }
+}
+test().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
