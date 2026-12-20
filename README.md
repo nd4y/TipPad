@@ -9,7 +9,7 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 ## Try it without spending
 
 1. Save [demo.html](demo.html) and [TipPad.user.js](TipPad.user.js) in the same folder. Open the HTML file in a desktop browser. The demo has no payment controls.
-2. Connect one controller. Focus the page, press a button and release it. Check the labels in **Авто** (Auto). Select **Xbox** or **PlayStation** if needed.
+2. Connect one compatible controller. TipPad 1.6.0 ignores Keychron receivers and unsupported devices. Focus the page, press a button and release it. Check the labels in **Авто** (Auto). Select **Xbox** or **PlayStation** if needed.
 3. In **ТЕСТ** (Practice), tap ↓, A or × to preview 2 tokens. Try each hand separately.
 4. Click and hold either stick (LS/RS or L3/R3) for 0.8 seconds. Release it and tap ↓, A or ×. The first sequence simulates three tips of 2. Tap LB/RB or L1/R1 to pause or resume. Another button stops the sequence.
 
@@ -23,9 +23,11 @@ Reload the room. The interface is in Russian. Open **Профили** (Profiles)
 
 ## Adjust the floating panel
 
-In TipPad 1.5.0, **double-click either stick** (LS or RS, L3 or R3) to collapse or expand the panel, even without a room profile. Press and release the same stick twice. Holding it for 0.8 seconds still switches between single tips and sequences.
+**Double-click either stick** (LS or RS, L3 or R3) to collapse or expand the panel, even without a room profile. Press and release the same stick twice. Holding it for 0.8 seconds switches between single tips and sequences.
 
 Drag the dotted header to move the panel, or focus the header and use the arrow keys. Select the sliders button **Вид панели** (Panel appearance) to [choose a corner, scale and idle opacity](docs/en/guide.md#floating-panel).
+
+The panel is hidden by default when the player goes fullscreen. To keep it visible, turn on **Показывать в полноэкранном плеере** (Show in fullscreen player) under **Вид панели**. Entering or leaving fullscreen stops any sequence and turns off live sending.
 
 **Мини** (Compact) keeps the current sending mode. The minus button collapses the panel to a small, movable TipPad button. Press **+** to expand it. If you drag the panel, open **Вид панели** or collapse the panel, live sending turns off and stays off until you enable it again.
 
@@ -39,7 +41,7 @@ To [import settings](docs/en/guide.md#transfer-settings), choose **Выбрат�
 
 TipPad is experimental. It targets desktop Chromium browsers with Violentmonkey and the site's split chat layout. A changed layout can prevent sending. There is no packaged release.
 
-Target controllers include Xbox (including Elite Series 2), DualShock 4, DualSense and DualSense Edge. The browser must report `mapping="standard"`. Offline tests use a simulated controller and form. Physical devices remain unverified. See the [button map](docs/en/guide.md) before using a new controller.
+Target controllers include Xbox (including Elite Series 2), DualShock 4, DualSense and DualSense Edge. The browser must report `mapping="standard"` and at least 16 buttons. If it reports multiple compatible controllers, TipPad blocks sending. Offline tests use a simulated controller and form. Physical devices remain unverified. See the [button map](docs/en/guide.md) before using a new controller.
 
 Profiles stay in userscript storage. TipPad uses the site's own form and does not ask for credentials. To report a problem, open a GitHub issue with synthetic values and the browser and script versions. Keep personal room names, balances and session data out of reports.
 

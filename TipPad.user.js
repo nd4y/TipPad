@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.5.0
+// @version      1.6.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Одиночные чаевые и настраиваемые серии для любой руки. При запуске включён тест.
@@ -19,7 +19,7 @@
 (() => {
   "use strict";
   // The unlocalized @name and @namespace preserve the installed 1.x script identity.
-  // Browser standard mapping defines the positions. Controller IDs only affect labels.
+  // Browser standard mapping defines the positions. The family only affects labels.
   function family(id = "") {
     if (/dual\s*(?:sense|shock)|play\s*station|\bps[45]\b|\b054c\b|vid_054c/i.test(id)) return "ps";
     if (/x[ -]?box|xinput|\b045e\b|vid_045e/i.test(id)) return "xbox";
@@ -339,7 +339,15 @@
     return { step, reset };
   }
 
-  const defaultView = { x: 0, y: 1, scale: 100, opacity: 100, compact: false, collapsed: false };
+  const defaultView = {
+    x: 0,
+    y: 1,
+    scale: 100,
+    opacity: 100,
+    compact: false,
+    collapsed: false,
+    fullscreen: false,
+  };
   const configLimit = 1024 * 1024;
 
   // TipPad/1 uses two-space block maps and lists. Quoted scalars use YAML's
@@ -439,7 +447,8 @@
           panel.opacity >= 20 &&
           panel.opacity % 5 === 0 &&
           typeof panel.compact === "boolean" &&
-          typeof panel.collapsed === "boolean",
+          typeof panel.collapsed === "boolean" &&
+          (panel.fullscreen === undefined || typeof panel.fullscreen === "boolean"),
         "вид панели",
       );
     }
@@ -475,7 +484,8 @@
     if (layout !== undefined) lines.push("layout: " + quote(layout));
     if (panel !== undefined) {
       lines.push("panel:");
-      for (const k of Object.keys(defaultView)) lines.push("  " + k + ": " + quote(panel[k]));
+      const settings = { fullscreen: false, ...panel };
+      for (const k of Object.keys(defaultView)) lines.push("  " + k + ": " + quote(settings[k]));
     }
     lines.push("profiles:");
     for (const [room, p] of profiles) {
@@ -680,6 +690,7 @@
       }
       prefs.compact = saved?.compact === true;
       prefs.collapsed = saved?.collapsed === true;
+      prefs.fullscreen = saved?.fullscreen === true;
     } catch {
       // An unreadable preference must not prevent the controls from opening.
     }
@@ -728,6 +739,53 @@
       main.style.setProperty("--max-h", Math.floor(height / zoom) + "px");
       position();
     }
+    // Chromium routes pointer input only to descendants of the fullscreen
+    // player. A native video cannot render children, so keep its overlay
+    // in the top layer without taking input away from playback controls.
+    const host = main.getRootNode().host;
+    let target = null;
+    function syncFullscreen() {
+      disarm();
+      if ($("config").open) $("config").close();
+      target = document.fullscreenElement;
+      main.hidden = !!target;
+      if (host.hasAttribute("popover")) {
+        if (host.matches(":popover-open")) host.hidePopover();
+        host.removeAttribute("popover");
+      }
+      const native = target?.matches("video, audio, iframe, canvas, object, embed, img");
+      $("fullscreenNote").hidden = !native;
+      const parent =
+        target && prefs.fullscreen && !native && target !== document.documentElement
+          ? target
+          : document.body;
+      if (host.parentNode !== parent) parent.append(host);
+      if (target && prefs.fullscreen) {
+        if (typeof host.showPopover === "function") {
+          host.popover = "manual";
+          try {
+            host.showPopover();
+            main.hidden = !host.matches(":popover-open");
+          } catch {
+            // A player can be removed while entering fullscreen. Fail closed.
+            main.hidden = true;
+          }
+        } else main.hidden = !!native;
+      }
+      if (main.hidden && !$("appearance").hidden) settings(false);
+      fit();
+    }
+    function displayed() {
+      if (main.hidden || target !== document.fullscreenElement) return false;
+      return (
+        !target ||
+        (prefs.fullscreen &&
+          visible(main) &&
+          (host.hasAttribute("popover")
+            ? host.matches(":popover-open")
+            : host.parentNode === target))
+      );
+    }
     function apply() {
       main.classList.toggle("compact", prefs.compact);
       main.classList.toggle("mini", prefs.collapsed);
@@ -742,6 +800,11 @@
         $(field + "Value").value = prefs[field] + "%";
       }
       main.style.setProperty("--rest", String(prefs.opacity / 100));
+      const toggle = $("fullscreen");
+      if (toggle.checked !== prefs.fullscreen) {
+        toggle.checked = prefs.fullscreen;
+        if (target) syncFullscreen();
+      }
       fit();
     }
     function settings(open) {
@@ -764,6 +827,12 @@
       apply();
       save();
     });
+    $("fullscreen").onchange = (event) => {
+      if (!event.isTrusted) return;
+      prefs.fullscreen = $("fullscreen").checked;
+      save();
+      if (document.fullscreenElement) syncFullscreen();
+    };
     for (const button of corners) {
       button.onclick = (e) => {
         if (!e.isTrusted) return;
@@ -839,16 +908,21 @@
       save();
     };
     apply();
+    syncFullscreen();
+    document.addEventListener("fullscreenchange", syncFullscreen);
     const observer = new ResizeObserver(() => position());
     observer.observe(main);
     window.addEventListener("resize", fit);
     function dispose() {
       observer.disconnect();
+      document.removeEventListener("fullscreenchange", syncFullscreen);
       window.removeEventListener("resize", fit);
     }
     return {
       collapse,
       dispose,
+      displayed,
+      canArm: () => displayed() && $("fullscreenNote").hidden,
       current: () => ({ ...prefs }),
       restore(settings) {
         prefs = { ...settings };
@@ -860,7 +934,7 @@
   function mount(name) {
     const host = document.createElement("div");
     host.style.cssText =
-      "position:fixed!important;inset:0 auto auto 0!important;width:0!important;height:0!important;overflow:visible!important;z-index:2147483646!important;";
+      "position:fixed!important;inset:0 auto auto 0!important;width:0!important;height:0!important;overflow:visible!important;z-index:2147483646!important;margin:0!important;padding:0!important;border:0!important;background:transparent!important;";
     const root = host.attachShadow({ mode: "closed" });
     document.body.append(host);
     root.innerHTML = `
@@ -895,6 +969,11 @@
         #appearance label{display:flex;align-items:center;justify-content:space-between;font-weight:600}
         #appearance output{font-variant-numeric:tabular-nums;color:#a2f5df}
         #appearance input{display:block;width:100%;height:26px;margin:4px 0 10px;accent-color:#b590ff;cursor:pointer;padding:0}
+        #appearance .fullscreen{gap:12px;margin-top:12px;padding:10px;border-radius:10px;background:#262236;cursor:pointer;color:#efeaff}
+        #appearance #fullscreen{appearance:none;flex:none;width:36px;height:21px;margin:0;border-radius:20px;background:#49485b;border:1px solid #77758b}
+        #fullscreen::before{content:"";display:block;width:15px;height:15px;margin:2px;border-radius:50%;background:white}
+        #appearance #fullscreen:checked{background:#297863;border-color:#6cdec0}
+        #fullscreen:checked::before{transform:translateX(15px)}
         #corners{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
         #corners button{font-size:20px;padding:6px;line-height:1.2}
         #doneView{background:#633aa5;border-color:#946ad7}
@@ -1017,6 +1096,7 @@
           <label for="opacity">Непрозрачность в покое <output id="opacityValue" for="opacity"></output></label>
           <input id="opacity" type="range" min="20" max="100" step="5">
           <p>При наведении и подтверждении панель видна полностью.</p>
+          <label class="fullscreen" for="fullscreen">Показывать в полноэкранном плеере<input type="checkbox" role="switch" id="fullscreen"></label>
           <h4>Переместить в угол</h4>
           <div id="corners">
             <button data-corner="tl" aria-label="Слева вверху">↖</button>
@@ -1034,6 +1114,7 @@
             <button data-layout="ps">PlayStation</button>
           </div>
           <small id="device"></small>
+          <p id="fullscreenNote" hidden>Полноэкранное видео · только тест. Для настроек и отправки выйдите из полного экрана.</p>
           <div id="tabs" class="row" hidden>
             <button id="singleTab" aria-pressed="true">Одиночные</button>
             <button id="seriesTab" aria-pressed="false">Серии</button>
@@ -1157,7 +1238,11 @@
       stoppedRun = false;
     const gesture = panelGesture();
     const focused = () =>
-      !document.hidden && document.hasFocus() && room() === name && host.isConnected;
+      !document.hidden &&
+      document.hasFocus() &&
+      room() === name &&
+      host.isConnected &&
+      view.displayed();
     function status(message, sec) {
       const text = message + (sec ? " · " + sec + " с" : "");
       if ($("status").textContent !== text) $("status").textContent = text;
@@ -1596,13 +1681,17 @@
           );
         if (incoming.panel) {
           const p = incoming.panel;
+          // Backups made before 1.6 do not override this local preference.
+          if (p.fullscreen === undefined) p.fullscreen = before.panel.fullscreen === true;
           preview.push(
             "Панель · масштаб " +
               p.scale +
               "% · непрозрачность " +
               p.opacity +
               "% · " +
-              (p.collapsed ? "свёрнута" : p.compact ? "мини" : "полная"),
+              (p.collapsed ? "свёрнута" : p.compact ? "мини" : "полная") +
+              "\nВ полноэкранном плеере · " +
+              (p.fullscreen ? "показывать" : "скрывать"),
           );
         }
         for (const [key, p] of incoming.profiles) {
@@ -1676,19 +1765,20 @@
     });
 
     let padIssue = "";
+    // A Keychron receiver can expose a joystick alongside its keyboard interfaces.
+    const keychron = /keychron|\b(?:vendor\s*:\s*|vid[_:=\s]+)(?:0x)?3434\b|^3434[-:][\da-f]{4}\b/i;
+    const compatible = (p) =>
+      p.mapping === "standard" && p.buttons.length >= 16 && !keychron.test(p.id);
     function readPad() {
-      const pads = [...navigator.getGamepads()].filter((p) => p?.connected);
-      if (pads.length !== 1) {
-        padIssue = pads.length
-          ? "Оставьте подключённым один геймпад"
-          : "Подключите геймпад и нажмите любую кнопку";
-        return null;
-      }
-      if (pads[0].mapping !== "standard" || pads[0].buttons.length < 16) {
-        padIssue = "Нет стандартной раскладки Gamepad API · отправка отключена";
-        return null;
-      }
-      return pads[0];
+      const connected = [...navigator.getGamepads()].filter((p) => p?.connected);
+      const pads = connected.filter(compatible);
+      if (pads.length === 1) return pads[0];
+      if (pads.length > 1) padIssue = "Оставьте подключённым один совместимый геймпад";
+      else if (!connected.length) padIssue = "Подключите геймпад и нажмите любую кнопку";
+      else if (connected.every((p) => keychron.test(p.id)))
+        padIssue = "Keychron пропущен · подключите геймпад и нажмите любую кнопку";
+      else padIssue = "Нет стандартной раскладки Gamepad API с 16 кнопками или более";
+      return null;
     }
     const identity = (pad) => pad && JSON.stringify([pad.index, pad.id, pad.buttons.length]);
     function usable(allowCollapsed = false) {
@@ -1714,7 +1804,7 @@
       $("safety").textContent = "Тренировка · отправка недоступна";
     }
     click("arm", () => {
-      if (demo || name === starter) return;
+      if (demo || name === starter || !view.canArm()) return;
       $("updates").open = false;
       if (live) return stop("Отправка выключена");
       if (
@@ -1970,7 +2060,8 @@
     const cancel = (e) => {
       if (e.key === "Escape") abort();
     };
-    const disconnect = () => {
+    const disconnect = ({ gamepad }) => {
+      if (gamepad && !compatible(gamepad) && identity(gamepad) !== padKey) return;
       padKey = undefined;
       abort();
     };
@@ -2022,8 +2113,9 @@
               .filter(Boolean)
               .join(" + ") || "готов");
         if ($("device").textContent !== info) $("device").textContent = info;
-        $("arm").disabled = !live && (!pad || !profile || busy);
-        $("probe").disabled = busy || live || !profile;
+        const controlsAvailable = !busy && profile && view.canArm();
+        $("arm").disabled = !live && (!pad || !controlsAvailable);
+        $("probe").disabled = live || !controlsAvailable;
         const available = pad && !busy && !active && now >= cooldown;
         const ready = available && usable(true);
         if (!ready || machine?.pending) gesture.reset();

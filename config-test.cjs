@@ -10,7 +10,15 @@ const src = fs.readFileSync(path.join(__dirname, "TipPad.user.js"), "utf8");
 const { readConfig, writeConfig } = vm.runInNewContext(
   src.slice(0, src.indexOf("const demo =")) + "return {readConfig,writeConfig}; })();",
 );
-const panel = { x: 0.5, y: 0.25, scale: 85, opacity: 80, compact: false, collapsed: false };
+const panel = {
+  x: 0.5,
+  y: 0.25,
+  scale: 85,
+  opacity: 80,
+  compact: false,
+  collapsed: false,
+  fullscreen: true,
+};
 const profile = {
   limit: 0,
   slots: Array.from({ length: 12 }, (_, i) => [i, "Пример " + i, i * 3]),
@@ -47,6 +55,10 @@ const stringify = (value) =>
     lineWidth: 0,
   });
 const exported = writeConfig(config);
+const legacy = structuredClone(document);
+delete legacy.panel.fullscreen;
+assert.equal(readConfig(stringify(legacy)).panel.fullscreen, undefined);
+assert.equal(yaml.parse(writeConfig({ ...config, panel: legacy.panel })).panel.fullscreen, false);
 assert.deepEqual(yaml.parse(exported), document);
 for (const text of [exported, exported.replace(/\r?\n/g, "\r\n"), stringify(document)]) {
   // Clone across the vm boundary to compare Maps and objects in this realm.
@@ -84,6 +96,7 @@ for (const [reason, edit] of [
   ["bad scale", (d) => (d.panel.scale = 135)],
   ["bad opacity", (d) => (d.panel.opacity = 10)],
   ["bad flag", (d) => (d.panel.collapsed = "false")],
+  ["bad fullscreen flag", (d) => (d.panel.fullscreen = "false")],
   ["unknown panel field", (d) => (d.panel.armed = true)],
 ]) {
   const draft = structuredClone(document);
@@ -207,6 +220,13 @@ async function browserTest() {
     assert.deepEqual(added.profiles.get("sample_room"), profile);
     assert(added.profiles.has("demo_room"));
     assert.deepEqual(added.panel, panel);
+    assert(await page.isChecked("#fullscreen"));
+    await open();
+    await select(stringify(legacy));
+    await page.waitForSelector("#applyYaml:enabled");
+    assert.match(await page.textContent("#preview"), /полноэкранном плеере · показывать/);
+    await apply();
+    assert.deepEqual((await state()).panel, panel, "old backups preserve fullscreen preference");
     assert.equal(added.layout, "ps");
     assert.equal(await page.getAttribute('[data-layout="ps"]', "aria-pressed"), "true");
 

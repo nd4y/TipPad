@@ -12,7 +12,11 @@
 
 ## Check the controller in practice mode
 
-TipPad reads one controller with Gamepad API `mapping="standard"`. It targets Xbox controllers including Elite Series 2, DualShock 4, DualSense and DualSense Edge. Physical devices remain unverified. Check any paddle remapping in **ТЕСТ**. TipPad does not rely on separate paddle or touchpad inputs.
+Connect one compatible controller. The browser must report `mapping="standard"` and at least 16 buttons for it. TipPad ignores Keychron and other unsupported devices. You can leave a Keychron Link receiver plugged in even if the browser lists it as a joystick.
+
+If the browser reports two compatible controllers, sending stays disabled. Disconnect the extra controller, then press and release a button on the remaining one in **ТЕСТ** (Practice). Check the room profile if the panel shows no tip amounts.
+
+TipPad targets Xbox controllers including Elite Series 2, DualShock 4, DualSense and DualSense Edge. Physical devices remain unverified. Check any paddle remapping in **ТЕСТ**. TipPad does not rely on separate paddle or touchpad inputs.
 
 **Авто** uses the name or ID reported by the browser. If detection fails, the panel shows both sets of labels. Select **Xbox** or **PlayStation** to change the button names and prompts. The buttons keep their original functions. Violentmonkey saves this preference for the script. Changing it stops the current sequence and switches off live sending.
 
@@ -31,7 +35,12 @@ Drag the dotted header to move the panel. To move it with the keyboard, press Ta
 
 1. Select the sliders button **Вид панели** (Panel appearance).
 2. Choose one of the four corners or leave the panel in place. Adjust the scale (70-130%) and idle opacity (20-100%). The panel becomes fully opaque when you hover over it, focus a control inside it or see a confirmation prompt.
-3. Select **Сбросить** (Reset) to restore the default panel settings. Select **Готово** (Done) to close the settings.
+3. Turn on **Показывать в полноэкранном плеере** (Show in fullscreen player) to keep the panel visible over the video. Turn it off to hide the panel in fullscreen. It is off by default.
+4. Select **Сбросить** (Reset) to restore the default panel settings. Select **Готово** (Done) to close the settings.
+
+Use the player's fullscreen button to test this setting. F11 changes the browser window. **Entering or leaving player fullscreen stops the current sequence and turns off live sending.**
+
+The panel controls remain available when the whole player goes fullscreen. If the browser expands just the video, it can capture all pointer input. In this case TipPad stays in **ТЕСТ** (practice) mode. In Chromium you can still collapse and expand the panel with a stick. Exit fullscreen to send tips or change settings. If your browser cannot overlay native video, the panel returns when you exit fullscreen.
 
 **Мини** (Compact) switches to a smaller layout and keeps the current sending mode. Select **Все** (All) to restore the full layout. Press the minus button to collapse the panel to a small, movable TipPad button. Press **+** to expand it.
 
@@ -41,7 +50,7 @@ The double-click works without a room profile. It is disabled while you edit, wh
 
 **Live sending turns off if you drag the panel, open its appearance settings or collapse it.** It stays off when you close the settings or expand the panel. To enable it again, select **Включить отправку** and confirm.
 
-Violentmonkey remembers the position, scale, idle opacity and whether the panel is compact or collapsed. These settings apply to all rooms. The offline demo keeps them until you reload the page.
+Violentmonkey remembers the position, scale, idle opacity, fullscreen visibility and whether the panel is compact or collapsed. These settings apply to all rooms. The offline demo keeps them until you reload the page.
 
 ## Choose a room profile
 
@@ -54,6 +63,8 @@ Violentmonkey stores room names, amounts, labels, thresholds and patterns with t
 ![Preview of a local YAML file with a practice profile](../images/transfer.png)
 
 In the full panel, select **Импорт / экспорт** (Import / export) to open **Перенос настроек** (Transfer settings). The file contains room names and amounts. Keep it private and use only synthetic data in bug reports. The file cannot enable live sending.
+
+The YAML field `panel.fullscreen` stores fullscreen visibility. When importing an older file without this field, TipPad 1.6.0 keeps the current setting.
 
 1. **Back up your current settings before importing.** Select **Экспорт YAML** (Export YAML) to download a local file with all saved room profiles, amounts, confirmation thresholds, intervals and sequences, plus the controller layout and panel appearance.
 2. Select **Выбрать YAML** (Choose YAML). Choose a UTF-8 `.yaml` or `.yml` file up to 1 MiB. If you edit a copy, follow the exported format. TipPad supports a subset of YAML with fields and block lists indented by two spaces per level. Tags and aliases are unsupported.
