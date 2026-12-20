@@ -356,8 +356,10 @@ async function browserTest() {
       };
       window.sent = [];
       window.GM_info = { script: { version } };
+      window.locale = "ru";
       Object.assign(window, storage);
       const fields = {
+        "language.v1": "locale",
         "roomProfiles.v1": "saved",
         "buttonLayout.v1": "labels",
         "panelView.v1": "panelView",
@@ -1190,7 +1192,11 @@ async function panelBrowser({ page, key, arm, tap, sent, openFixture }) {
 
 async function updateBrowser(page) {
   // Simulate manager replacement in one storage slot, including a manual downgrade.
-  const storage = { "roomProfiles.v1": [["sample_room", base]], "buttonLayout.v1": "ps" };
+  const storage = {
+    "roomProfiles.v1": [["sample_room", base]],
+    "buttonLayout.v1": "ps",
+    "language.v1": "ru",
+  };
   await page.setViewportSize({ width: 320, height: 560 });
   for (const code of [stable, beta, stable]) {
     const v = code.match(/^\/\/ @version +(\S+)/m)[1];

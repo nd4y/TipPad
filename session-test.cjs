@@ -18,6 +18,7 @@ function fixture() {
     localStorage.setItem(key, JSON.stringify(value));
   };
   if (!GM_getValue("roomProfiles.v1")) {
+    GM_setValue("language.v1", "ru");
     const profile = {
       limit: 100,
       slots: Array.from({ length: 12 }, () => [40, "Test", 0]),

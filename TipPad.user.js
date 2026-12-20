@@ -3,10 +3,11 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.8.0
+// @version      1.9.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
-// @description  Одиночные чаевые и настраиваемые серии для любой руки. При запуске включён тест.
+// @description  One-handed gamepad tips and customizable sequences. Starts in test mode.
+// @description:ru Одиночные чаевые и настраиваемые серии для любой руки. При запуске включён тест.
 // @match        https://chaturbate.com/*
 // @match        https://*.chaturbate.com/*
 // @noframes
@@ -19,6 +20,13 @@
 (() => {
   "use strict";
   // The unlocalized @name and @namespace preserve the installed 1.x script identity.
+  const languageKey = "language.v1";
+  const languageNames = { en: "English", ru: "Русский" };
+  const readLanguage = () => (GM_getValue(languageKey, "en") === "ru" ? "ru" : "en");
+  let language = "en";
+  // Only translate built-in strings. Room names, user labels and sequences
+  // remain data even when they happen to match a translated phrase.
+  const t = (en, ru) => (language === "ru" ? ru : en);
   // Browser standard mapping defines the positions. The family only affects labels.
   function family(id = "") {
     if (/dual\s*(?:sense|shock)|play\s*station|\bps[45]\b|\b054c\b|vid_054c/i.test(id)) return "ps";
@@ -31,38 +39,47 @@
     const buttons = (
       type === "xbox" ? xbox : type === "ps" ? ps : xbox.map((key, i) => key + "/" + ps[i])
     ).concat(["↑", "↓", "←", "→"]);
-    const pair = (i) => buttons[i] + " или " + buttons[i + 1];
+    const pair = (i) => buttons[i] + t(" or ", " или ") + buttons[i + 1];
     return {
       type,
       title: type === "xbox" ? "Xbox" : type === "ps" ? "PlayStation" : "Xbox / PS",
       buttons,
       keys: ["↓", "→", "←", "↑"].map((arrow, i) => arrow + " " + buttons[i]),
       faces: buttons.slice(0, 4).join(" · "),
-      banks: ["Без модификатора", pair(4), pair(6)],
+      banks: [t("No modifier", "Без модификатора"), pair(4), pair(6)],
       sticks: pair(10),
       rows:
         type === "both"
-          ? ["Обычно", "LB/RB · L1/R1", "LT/RT · L2/R2"]
-          : ["Обычно", buttons.slice(4, 6).join(" / "), buttons.slice(6, 8).join(" / ")],
+          ? [t("Normal", "Обычно"), "LB/RB · L1/R1", "LT/RT · L2/R2"]
+          : [
+              t("Normal", "Обычно"),
+              buttons.slice(4, 6).join(" / "),
+              buttons.slice(6, 8).join(" / "),
+            ],
     };
   }
-  const layouts = { xbox: makeLayout("xbox"), ps: makeLayout("ps"), both: makeLayout("both") };
   function preference(raw) {
     return raw === "xbox" || raw === "ps" ? raw : "auto";
   }
   const chooseLayout = (choice, id) => layouts[choice === "auto" ? family(id) : choice];
-  const original = [2, 5, 20, 25, 3, 6, 9, 12, 10, 30, 40, 60].map((amount) => [
-    amount,
-    "Пример " + amount,
-    0,
-  ]);
   const starter = "demo_room";
-  const examples = [
-    { name: "Три по два", line: "2", seconds: 1, repeat: 3 },
-    { name: "Лесенка", line: "2@1;5@2;10", seconds: 2, repeat: 1 },
-    { name: "Волна", line: "1;3;5;3;1", seconds: 2, repeat: 1 },
-    { name: "Чередование", line: "3;7", seconds: 3, repeat: 2 },
-  ];
+  let layouts, original, examples;
+  function localize(locale) {
+    language = locale;
+    layouts = { xbox: makeLayout("xbox"), ps: makeLayout("ps"), both: makeLayout("both") };
+    original = [2, 5, 20, 25, 3, 6, 9, 12, 10, 30, 40, 60].map((amount) => [
+      amount,
+      t("Example ", "Пример ") + amount,
+      0,
+    ]);
+    examples = [
+      { name: t("Three pairs", "Три по два"), line: "2", seconds: 1, repeat: 3 },
+      { name: t("Staircase", "Лесенка"), line: "2@1;5@2;10", seconds: 2, repeat: 1 },
+      { name: t("Wave", "Волна"), line: "1;3;5;3;1", seconds: 2, repeat: 1 },
+      { name: t("Alternating", "Чередование"), line: "3;7", seconds: 3, repeat: 2 },
+    ];
+  }
+  localize(language);
   const whole = (value, max) => Number.isInteger(value) && value >= 1 && value <= max;
   function plan(pattern) {
     if (
@@ -73,18 +90,31 @@
       typeof pattern.line !== "string" ||
       pattern.line.length > 1400
     )
-      throw Error("Введите название и последовательность");
+      throw Error(t("Enter a name and a sequence", "Введите название и последовательность"));
     const { name, line, seconds, repeat } = pattern;
     if (!whole(seconds, 3600) || !whole(repeat, 100))
-      throw Error("Пауза от 1 до 3600 с, повторы от 1 до 100. Только целые числа.");
+      throw Error(
+        t(
+          "Use whole numbers. Delay 1-3600 s, repeats 1-100.",
+          "Пауза от 1 до 3600 с, повторы от 1 до 100. Только целые числа.",
+        ),
+      );
     const parts = line.split(";");
-    if (parts.length * repeat > 100) throw Error("Не более 100 отправок за запуск");
+    if (parts.length * repeat > 100)
+      throw Error(t("Maximum 100 tips per run", "Не более 100 отправок за запуск"));
     const cycle = parts.map((part, i) => {
       const match = part.trim().match(/^(\d{1,6})(?:\s*@\s*(\d{1,4}))?$/);
       const amount = Number(match?.[1]);
       const wait = match?.[2] === undefined ? seconds : Number(match[2]);
       if (!whole(amount, 999999) || !whole(wait, 3600))
-        throw Error("Шаг " + (i + 1) + " · нужна сумма 1-999999 и пауза 1-3600 с");
+        throw Error(
+          t("Step ", "Шаг ") +
+            (i + 1) +
+            t(
+              " · use 1-999999 tokens and a delay of 1-3600 s",
+              " · нужна сумма 1-999999 и пауза 1-3600 с",
+            ),
+        );
       return { amount, wait };
     });
     const steps = Array.from({ length: repeat }, () => cycle).flat();
@@ -103,9 +133,15 @@
   }
   const patternsFor = (p, key) =>
     p.patterns ?? (key === starter ? examples : [null, null, null, null]);
+  const tokenCount = (amount) => amount + t(amount === 1 ? " token" : " tokens", " ток.");
+  const tipCount = (count) => count + t(count === 1 ? " tip" : " tips", " шт.");
   const describe = (tip) =>
-    (tip.steps ? "Серия ×" + tip.steps.length + " · " : "") + tip.amount + " ток.";
-  const durationText = (s) => (s < 60 ? s + " с" : Math.floor(s / 60) + " мин " + (s % 60) + " с");
+    (tip.steps ? t("Sequence ×", "Серия ×") + tip.steps.length + " · " : "") +
+    tokenCount(tip.amount);
+  const durationText = (s) =>
+    s < 60
+      ? s + t(" s", " с")
+      : Math.floor(s / 60) + t(" min ", " мин ") + (s % 60) + t(" s", " с");
   const roomOK = (name) => typeof name === "string" && /^[a-z0-9_]{1,50}$/.test(name);
   const valid = (p) =>
     p &&
@@ -174,17 +210,20 @@
     function step(now, buttons) {
       const gap = last !== null && (now - last > 220 || now < last);
       last = now;
-      if (gap) return reset("Пауза ввода. Отпустите кнопки");
+      if (gap)
+        return reset(t("Input paused. Release the buttons", "Пауза ввода. Отпустите кнопки"));
       const down = pressedButtons(buttons);
       const n = down.length,
         k = down[0];
-      const cancel = () => reset("Отменено · отпустите кнопки");
+      const cancel = () =>
+        reset(t("Cancelled · release the buttons", "Отменено · отпустите кнопки"));
       if (phase === "blocked") {
         if (n) neutral = null;
         else if (now - (neutral ??= now) >= 120) phase = "ready";
         return;
       }
-      if (pending && now >= deadline) return reset("Время вышло · отменено");
+      if (pending && now >= deadline)
+        return reset(t("Timed out · cancelled", "Время вышло · отменено"));
       if (phase === "switch") {
         if (!n && now - since <= 300) return reset(); // Possible first panel click.
         if (n !== 1 || k !== button) return cancel();
@@ -211,9 +250,9 @@
       if (phase === "select") {
         const leftSide = modifier === 4 || modifier === 6;
         const mod = modifier !== undefined;
-        if (mod && !down.includes(modifier)) return reset("Готово к выбору");
+        if (mod && !down.includes(modifier)) return reset(t("Ready to select", "Готово к выбору"));
         if (mod && n === 1) {
-          show("Группа " + getLayout().banks[modifier < 6 ? 1 : 2]);
+          show(t("Group ", "Группа ") + getLayout().banks[modifier < 6 ? 1 : 2]);
           return;
         }
         if (n !== (mod ? 2 : 1) || (modifier >= 6 && buttons[modifier].value < 0.8))
@@ -224,11 +263,11 @@
         const bank = mod ? (modifier < 6 ? 1 : 2) : 0;
         const [amount, label] = profile.slots[bank * 4 + index];
         pending = profile.plans ? profile.plans[index] : { amount, label };
-        if (!pending?.amount) return reset("Кнопка отключена");
+        if (!pending?.amount) return reset(t("Button disabled", "Кнопка отключена"));
         phase = "release";
         since = now;
         deadline = now + 2500;
-        show(describe(pending) + " · отпустите кнопки");
+        show(describe(pending) + t(" · release the buttons", " · отпустите кнопки"));
         return;
       }
       if (phase === "release") {
@@ -253,10 +292,14 @@
       const prompt = (msg) =>
         show(describe(pending) + " · " + msg, Math.ceil((deadline - now) / 1000));
       const instruction = () =>
-        prompt("Коротко " + getLayout().banks[1] + ", затем держите ту же кнопку 1 с");
+        prompt(
+          t("Tap ", "Коротко ") +
+            getLayout().banks[1] +
+            t(", then hold the same button for 1 s", ", затем держите ту же кнопку 1 с"),
+        );
       if (phase === "clear") {
         if (n) return cancel();
-        if (now - since < 180) return prompt("Отпустите кнопки");
+        if (now - since < 180) return prompt(t("Release the buttons", "Отпустите кнопки"));
         phase = "tap";
         return instruction();
       }
@@ -272,11 +315,11 @@
       const elapsed = now - since;
       if (phase === "tapped") {
         if (elapsed > 400) return cancel();
-        if (n) return prompt("Отпустите " + name);
+        if (n) return prompt(t("Release ", "Отпустите ") + name);
         if (elapsed < 40) return cancel();
         phase = "again";
         since = now;
-        return prompt("Теперь зажмите " + name + " на 1 с");
+        return prompt(t("Now hold ", "Теперь зажмите ") + name + t(" for 1 s", " на 1 с"));
       }
       if (phase === "again") {
         if (elapsed > 900) return cancel();
@@ -284,12 +327,14 @@
         if (elapsed < 65) return cancel();
         since = now;
         phase = "hold";
-        return prompt("Удерживайте " + name);
+        return prompt(t("Hold ", "Удерживайте ") + name);
       }
       if (phase === "hold") {
         if (!n) return cancel();
         if (elapsed >= 1000) return finish();
-        prompt("Держите " + name + " · " + Math.floor(elapsed / 100) * 10 + "%");
+        prompt(
+          t("Keep holding ", "Держите ") + name + " · " + Math.floor(elapsed / 100) * 10 + "%",
+        );
       }
     }
     return {
@@ -374,9 +419,10 @@
   function parseBlocks(text) {
     const lines = [];
     const invalid = (line) => {
-      throw Error("Ошибка YAML в строке " + line);
+      throw Error(t("YAML error on line ", "Ошибка YAML в строке ") + line);
     };
-    if (typeof text !== "string" || text.length > configLimit) throw Error("Лимит YAML - 1 МиБ");
+    if (typeof text !== "string" || text.length > configLimit)
+      throw Error(t("YAML size limit is 1 MiB", "Лимит YAML - 1 МиБ"));
     let finished = false;
     for (const [index, raw] of text
       .replace(/^\uFEFF/, "")
@@ -440,7 +486,7 @@
   function readConfig(text) {
     const data = parseBlocks(text);
     const check = (ok, field) => {
-      if (!ok) throw Error("Проверьте данные YAML · " + field);
+      if (!ok) throw Error(t("Check the YAML file · ", "Проверьте данные YAML · ") + field);
     };
     function fields(obj, names) {
       check(
@@ -451,13 +497,16 @@
         names.join(", "),
       );
     }
-    fields(data, ["format", "layout", "panel", "profiles", "controls"]);
+    fields(data, ["format", "language", "layout", "panel", "profiles", "controls"]);
+    if (data.language !== undefined)
+      check(data.language === "en" || data.language === "ru", t("language", "язык"));
     const { layout, panel, controls } = data;
-    check(data.format === "TipPad/1", "формат TipPad/1");
-    if (layout !== undefined) check(["auto", "xbox", "ps"].includes(layout), "раскладка");
+    check(data.format === "TipPad/1", t("TipPad/1 format", "формат TipPad/1"));
+    if (layout !== undefined)
+      check(["auto", "xbox", "ps"].includes(layout), t("button layout", "раскладка"));
     if (controls !== undefined) {
       fields(controls, Object.keys(defaultControls));
-      check(validControls(controls), "лимит и вибрация");
+      check(validControls(controls), t("session limit and vibration", "лимит и вибрация"));
     }
     if (panel !== undefined) {
       fields(panel, Object.keys(defaultView));
@@ -472,38 +521,57 @@
           typeof panel.compact === "boolean" &&
           typeof panel.collapsed === "boolean" &&
           (panel.fullscreen === undefined || typeof panel.fullscreen === "boolean"),
-        "вид панели",
+        t("panel settings", "вид панели"),
       );
     }
     const profiles = new Map();
-    check(Array.isArray(data.profiles) && data.profiles.length, "профили");
+    check(Array.isArray(data.profiles) && data.profiles.length, t("profiles", "профили"));
     for (const item of data.profiles) {
       fields(item, ["room", "limit", "slots", "patterns"]);
       const { room, limit, patterns } = item;
-      check(roomOK(room) && !profiles.has(room), "имя или повтор комнаты");
-      check(Array.isArray(item.slots) && item.slots.length === 12, room + " · 12 сумм");
+      check(
+        roomOK(room) && !profiles.has(room),
+        t("invalid or duplicate room name", "имя или повтор комнаты"),
+      );
+      check(
+        Array.isArray(item.slots) && item.slots.length === 12,
+        room + t(" · 12 amounts", " · 12 сумм"),
+      );
       const slots = item.slots.map((row) => {
         fields(row, ["amount", "label", "seconds"]);
         return [row.amount, row.label, row.seconds];
       });
-      check(Array.isArray(patterns) && patterns.length === 4, room + " · 4 серии");
+      check(
+        Array.isArray(patterns) && patterns.length === 4,
+        room + t(" · 4 sequences", " · 4 серии"),
+      );
       for (const pattern of patterns) {
         if (pattern !== null) fields(pattern, ["name", "line", "seconds", "repeat"]);
       }
       const profile = { limit, slots, patterns };
-      check(valid(profile), room + " · порог, суммы или серии");
+      check(
+        valid(profile),
+        room + t(" · threshold, amounts or sequences", " · порог, суммы или серии"),
+      );
       profiles.set(room, profile);
     }
-    return { profiles, layout, panel, ...(controls !== undefined ? { controls } : {}) };
+    return {
+      profiles,
+      layout,
+      panel,
+      ...(controls !== undefined ? { controls } : {}),
+      ...(data.language !== undefined ? { language: data.language } : {}),
+    };
   }
 
-  function writeConfig({ profiles, layout, panel, controls }) {
+  function writeConfig({ profiles, layout, panel, controls, language }) {
     const lines = ['format: "TipPad/1"'];
     const quote = (value) =>
       JSON.stringify(value).replace(
         /[\u0085\u2028\u2029]/g,
         (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
       );
+    if (language !== undefined) lines.push("language: " + quote(language));
     if (layout !== undefined) lines.push("layout: " + quote(layout));
     if (controls !== undefined) {
       lines.push("controls:");
@@ -543,7 +611,13 @@
   function configFile(settings) {
     const source = writeConfig(settings);
     const file = new Blob([source], { type: "application/yaml;charset=utf-8" });
-    if (file.size > configLimit) throw Error("Все настройки вместе превышают лимит в 1 МиБ");
+    if (file.size > configLimit)
+      throw Error(
+        t(
+          "Combined settings exceed the 1 MiB limit",
+          "Все настройки вместе превышают лимит в 1 МиБ",
+        ),
+      );
     readConfig(source);
     return file;
   }
@@ -571,8 +645,14 @@
       }
       throw Error(
         restored
-          ? "Не удалось сохранить импорт. Настройки восстановлены."
-          : "Ошибка записи. Проверьте настройки и восстановите резервную копию.",
+          ? t(
+              "Could not save changes. Previous settings restored.",
+              "Не удалось сохранить изменения. Настройки восстановлены.",
+            )
+          : t(
+              "Write failed. Check your settings and restore your backup.",
+              "Ошибка записи. Проверьте настройки и восстановите резервную копию.",
+            ),
       );
     }
   }
@@ -590,7 +670,10 @@
   const all = (sel, root = document) => [...root.querySelectorAll(sel)].filter(visible);
   function one(sel, root) {
     const nodes = all(sel, root);
-    if (nodes.length !== 1) throw Error("Элемент формы не найден или неоднозначен");
+    if (nodes.length !== 1)
+      throw Error(
+        t("Missing or ambiguous form control", "Элемент формы не найден или неоднозначен"),
+      );
     return nodes[0];
   }
   function receiver(name) {
@@ -609,7 +692,7 @@
       return match ? Number(match[1].replace(/\D/g, "")) : NaN;
     });
     if (!Number.isSafeInteger(values[0]) || values.some((n) => n !== values[0]))
-      throw Error("Баланс не определён");
+      throw Error(t("Could not read the balance", "Баланс не определён"));
     return values[0];
   }
   function inspectForm() {
@@ -627,7 +710,8 @@
           el.matches("[name=tip_amount],[name=amount],.tipAmountInput,[inputmode=numeric]") ||
           (el.type === "text" && /^\d+$/.test(el.value) && form.querySelector(".tipMessageInput"))),
     );
-    if (candidates.length !== 1) throw Error("Поле суммы не определено");
+    if (candidates.length !== 1)
+      throw Error(t("Could not identify the amount field", "Поле суммы не определено"));
     const field = candidates[0];
     if (
       field.disabled ||
@@ -636,23 +720,27 @@
       send.form !== form ||
       fields.some((el) => el !== field && (el.value ?? el.textContent).trim())
     )
-      throw Error("Проверьте поля формы и текст сообщения");
+      throw Error(
+        t("Check the form fields and the tip message", "Проверьте поля формы и текст сообщения"),
+      );
     return { field, send, form };
   }
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   async function useForm(amount, guard, onAttempt) {
-    if (location.protocol !== "https:") throw Error("Только тест");
+    if (location.protocol !== "https:") throw Error(t("Test mode only", "Только тест"));
     guard();
-    if (all("#SplitModeTipCallout").length) throw Error("Сначала закройте открытую форму");
+    if (all("#SplitModeTipCallout").length)
+      throw Error(t("Close the open tip form first", "Сначала закройте открытую форму"));
     const opener = one("#sendTipButton");
     if (opener.matches(":disabled,[aria-disabled=true],[type=submit]") || opener.closest("form"))
-      throw Error("Открытие формы недоступно");
+      throw Error(t("Cannot open the tip form", "Открытие формы недоступно"));
     const start = performance.now();
     opener.click();
     do {
       await pause(50);
       guard();
-      if (performance.now() - start > 1600) throw Error("Форма не открылась вовремя");
+      if (performance.now() - start > 1600)
+        throw Error(t("Timed out waiting for the form", "Форма не открылась вовремя"));
     } while (!all("#SplitModeTipCallout form").length);
     const { field, send, form } = inspectForm();
     if (amount === null) return;
@@ -687,7 +775,7 @@
         performance.now() - start > 2000 ||
         interrupted
       )
-        throw Error("Ввод прерван или сумма не принята");
+        throw Error(t("Input interrupted or amount rejected", "Ввод прерван или сумма не принята"));
       guard();
       onAttempt?.();
       attempted = true;
@@ -703,24 +791,28 @@
     ownerKey = "sessionOwner.v1";
   function loadControls() {
     const prefs = GM_getValue(controlsKey, defaultControls);
-    if (!validControls(prefs)) throw Error("Проверьте настройки сеанса");
+    if (!validControls(prefs))
+      throw Error(t("Check session settings", "Проверьте настройки сеанса"));
     return prefs;
   }
   function readSpend() {
     const n = GM_getValue(spendKey, 0);
-    if (!Number.isSafeInteger(n) || n < 0) throw Error("Повреждён счётчик сеанса");
+    if (!Number.isSafeInteger(n) || n < 0)
+      throw Error(t("Invalid session counter", "Повреждён счётчик сеанса"));
     return n;
   }
   function writeSpend(n) {
-    if (!Number.isSafeInteger(n) || n < 0) throw Error("Проверьте сумму сеанса");
+    if (!Number.isSafeInteger(n) || n < 0)
+      throw Error(t("Check the session total", "Проверьте сумму сеанса"));
     GM_setValue(spendKey, n);
-    if (readSpend() !== n) throw Error("Не удалось сохранить счётчик");
+    if (readSpend() !== n)
+      throw Error(t("Could not save the session total", "Не удалось сохранить счётчик"));
   }
-  const occupied = "Управление занято в другой вкладке";
   // Web Locks serialize tabs on this origin. A short lease in userscript
   // storage also detects another host sharing this installation. Only the
   // owner may extend or clear its claim. No room or controller ID is stored.
   function sessionLock() {
+    const occupied = t("Another tab is in control", "Управление занято в другой вкладке");
     let held;
     function claim(id) {
       GM_setValue(ownerKey, { id, until: Date.now() + 12000 });
@@ -731,7 +823,7 @@
       return lease;
     }
     function check() {
-      if (!held) throw Error("Управление отключено");
+      if (!held) throw Error(t("Controls disabled", "Управление отключено"));
       const lease = verify(held.id);
       if (lease.until - Date.now() < 6000) {
         claim(held.id);
@@ -744,7 +836,13 @@
     }
     async function exclusive(action) {
       if (demo) return action();
-      if (!navigator.locks?.request) throw Error("Браузер не поддерживает блокировку вкладок");
+      if (!navigator.locks?.request)
+        throw Error(
+          t(
+            "Your browser does not support tab locking",
+            "Браузер не поддерживает блокировку вкладок",
+          ),
+        );
       await navigator.locks.request("TipPad.session.v1", { ifAvailable: true }, async (lock) => {
         if (!lock || GM_getValue(ownerKey, null)?.until > Date.now()) throw Error(occupied);
         const id = crypto.randomUUID();
@@ -793,7 +891,10 @@
       try {
         GM_setValue(key, { ...prefs });
       } catch {
-        $("status").textContent = "Вид панели сохранён только в этой вкладке";
+        $("status").textContent = t(
+          "Panel settings only apply to this tab",
+          "Вид панели сохранён только в этой вкладке",
+        );
       }
     };
     const grip = $("grip");
@@ -902,12 +1003,15 @@
     function apply() {
       main.classList.toggle("compact", prefs.compact);
       main.classList.toggle("mini", prefs.collapsed);
-      $("compact").textContent = prefs.compact ? "Все" : "Мини";
+      $("compact").textContent = prefs.compact ? t("Full", "Все") : t("Mini", "Мини");
       $("compact").setAttribute("aria-pressed", String(prefs.compact));
       $("collapse").textContent = prefs.collapsed ? "+" : "−";
-      const action = prefs.collapsed ? "Развернуть" : "Выключить и свернуть";
+      const action = prefs.collapsed
+        ? t("Expand", "Развернуть")
+        : t("Disable sending and collapse", "Выключить и свернуть");
       $("collapse").ariaLabel = action;
-      $("collapse").title = action + " · дважды нажмите один и тот же стик";
+      $("collapse").title =
+        action + t(" · double-click the same stick", " · дважды нажмите один и тот же стик");
       for (const field of ["scale", "opacity"]) {
         $(field).value = prefs[field];
         $(field + "Value").value = prefs[field] + "%";
@@ -1039,6 +1143,7 @@
       controlsReady,
       canArm: () => !main.hidden && $("fullscreenNote").hidden && controlsReady(),
       current: () => ({ ...prefs }),
+      settings,
       restore(settings) {
         prefs = { ...settings };
         apply();
@@ -1046,8 +1151,12 @@
     };
   }
 
-  function mount(name) {
+  function mount(name, { reopenSettings = false, importedCount } = {}) {
+    const locale = readLanguage();
+    if (language !== locale) localize(locale);
+    if (demo) document.documentElement.lang = language;
     const host = document.createElement("div");
+    host.lang = language;
     host.style.cssText =
       "position:fixed!important;inset:0 auto auto 0!important;width:0!important;height:0!important;overflow:visible!important;z-index:2147483646!important;margin:0!important;padding:0!important;border:0!important;background:transparent!important;";
     const root = host.attachShadow({ mode: "closed" });
@@ -1115,6 +1224,9 @@
         #vibrationResult{margin-bottom:0}
         #appearance{margin-top:15px}
         #appearance label{display:flex;align-items:center;justify-content:space-between;font-weight:600}
+        #language{width:50%;min-height:36px}
+        #appearance label[for=language]{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid #383546}
+        #languageError:not(:empty){margin-bottom:10px;color:#ffbe9c}
         #appearance output{font-variant-numeric:tabular-nums;color:#a2f5df}
         #appearance input{display:block;width:100%;height:26px;margin:4px 0 10px;accent-color:#b590ff;cursor:pointer;padding:0}
         #appearance .fullscreen{gap:12px;margin-top:12px;padding:10px;border-radius:10px;background:#262236;cursor:pointer;color:#efeaff}
@@ -1229,138 +1341,142 @@
       <div id="notice" role="status" aria-atomic="true" hidden><b id="noticeMode"></b><span id="noticeText"></span></div>
       <main>
         <header>
-          <div id="grip" tabindex="0" role="group" title="Перетащите панель или перемещайте стрелками" aria-label="Положение панели. Перетащите или используйте стрелки">
-            TipPad <em id="mode">ТЕСТ</em><span id="room"></span>
+          <div id="grip" tabindex="0" role="group" title="${t("Drag the panel or use the arrow keys", "Перетащите панель или перемещайте стрелками")}" aria-label="${t("Panel position. Drag or use the arrow keys", "Положение панели. Перетащите или используйте стрелки")}">
+            TipPad <em id="mode">${t("TEST", "ТЕСТ")}</em><span id="room"></span>
           </div>
-          <button id="view" aria-label="Вид панели" title="Вид панели" aria-expanded="false" aria-controls="appearance">
+          <button id="view" aria-label="${t("Panel settings", "Настройки панели")}" title="${t("Panel settings", "Настройки панели")}" aria-expanded="false" aria-controls="appearance">
             <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
               <path d="M2 6h3m5 0h8M2 14h8m5 0h3"/><circle cx="7.5" cy="6" r="2.4"/><circle cx="12.5" cy="14" r="2.4"/>
             </svg>
           </button>
-          <button id="compact" aria-label="Переключить компактный вид">Мини</button>
-          <button id="collapse" title="Выключить и свернуть" aria-label="Свернуть или развернуть">−</button></header>
+          <button id="compact" aria-label="${t("Toggle compact view", "Переключить компактный вид")}">${t("Mini", "Мини")}</button>
+          <button id="collapse" title="${t("Disable sending and collapse", "Выключить и свернуть")}" aria-label="${t("Collapse or expand", "Свернуть или развернуть")}">−</button></header>
         <section id="sessionEditor" hidden aria-labelledby="sessionTitle">
-          <div class="row"><h3 id="sessionTitle">Сеанс</h3><button id="resetSession">Новый сеанс</button></div>
+          <div class="row"><h3 id="sessionTitle">${t("Session", "Сеанс")}</h3><button id="resetSession">${t("New session", "Новый сеанс")}</button></div>
           <div id="meter" role="status"></div>
-          <label for="sessionLimit">Лимит в токенах<input type="number" min="0" max="999999999" step="1" required id="sessionLimit"></label>
-          <p>0 - без лимита. Счётчик общий для всех комнат. Учитываем попытки отправки, даже если сайт не ответил.</p>
+          <label for="sessionLimit">${t("Token limit", "Лимит в токенах")}<input type="number" min="0" max="999999999" step="1" required id="sessionLimit"></label>
+          <p>${t("0 means unlimited. All rooms share this counter. Attempts count even when the site does not respond.", "0 - без лимита. Счётчик общий для всех комнат. Учитываем попытки отправки, даже если сайт не ответил.")}</p>
           <fieldset>
-            <label for="strength"><strong>Вибрация</strong><output id="strengthValue" for="strength"></output></label>
+            <label for="strength"><strong>${t("Vibration", "Вибрация")}</strong><output id="strengthValue" for="strength"></output></label>
             <input type="range" min="0" max="100" step="1" id="strength">
-            <label><input type="checkbox" id="vibRequest">Нужно подтверждение</label>
-            <label><input type="checkbox" id="vibConfirm">Жест принят</label>
-            <label><input type="checkbox" id="vibStop">Отправка выключена</label>
-            <p>Проверить отклик можно в разделе «Геймпады».</p>
+            <label><input type="checkbox" id="vibRequest">${t("Confirmation needed", "Нужно подтверждение")}</label>
+            <label><input type="checkbox" id="vibConfirm">${t("Gesture accepted", "Жест принят")}</label>
+            <label><input type="checkbox" id="vibStop">${t("Live tips disabled", "Отправка выключена")}</label>
+            <p>${t("Test vibration in Controllers.", "Проверить отклик можно в разделе «Геймпады».")}</p>
           </fieldset>
           <div id="sessionError" role="alert"></div>
-          <div class="actions"><button id="closeSession">Отмена</button><button id="saveSession">Сохранить</button></div>
+          <div class="actions"><button id="closeSession">${t("Cancel", "Отмена")}</button><button id="saveSession">${t("Save", "Сохранить")}</button></div>
         </section>
         <section id="diagnostics" hidden aria-labelledby="deviceTitle">
           <div class="row">
-            <h3 id="deviceTitle">Диагностика геймпада</h3>
-            <button id="doneDiagnostics">Назад</button>
+            <h3 id="deviceTitle">${t("Controller diagnostics", "Диагностика геймпада")}</h3>
+            <button id="doneDiagnostics">${t("Back", "Назад")}</button>
           </div>
-          <p>Проверка без чаевых. Нажмите кнопку, чтобы браузер увидел геймпад.</p>
-          <ul id="deviceList" aria-label="Устройства в браузере"></ul>
+          <p>${t("No tips will be sent. Press any button to let the browser detect your controller.", "Проверка без чаевых. Нажмите кнопку, чтобы браузер увидел геймпад.")}</p>
+          <ul id="deviceList" aria-label="${t("Devices detected by the browser", "Устройства в браузере")}"></ul>
           <p id="deviceIssue" role="status" hidden></p>
           <p id="deviceButtons" hidden></p>
-          <button id="testVibration" disabled>Проверить вибрацию</button>
+          <button id="testVibration" disabled>${t("Test vibration", "Проверить вибрацию")}</button>
           <p id="vibrationResult" role="status"></p>
         </section>
-        <section id="appearance" hidden aria-label="Вид панели">
-          <label for="scale">Масштаб <output id="scaleValue" for="scale"></output></label>
+        <section id="appearance" hidden aria-label="${t("Panel settings", "Настройки панели")}">
+          <label for="language">${t("Language", "Язык")}<select id="language">
+            <option value="en" lang="en">English</option><option value="ru" lang="ru">Русский</option>
+          </select></label>
+          <div id="languageError" role="alert"></div>
+          <label for="scale">${t("Scale ", "Масштаб ")}<output id="scaleValue" for="scale"></output></label>
           <input id="scale" type="range" min="70" max="130" step="5">
-          <label for="opacity">Непрозрачность в покое <output id="opacityValue" for="opacity"></output></label>
+          <label for="opacity">${t("Idle opacity ", "Непрозрачность в покое ")}<output id="opacityValue" for="opacity"></output></label>
           <input id="opacity" type="range" min="20" max="100" step="5">
-          <p>При наведении и подтверждении панель видна полностью.</p>
-          <label class="fullscreen" for="fullscreen">Показывать в полноэкранном плеере<input type="checkbox" role="switch" id="fullscreen"></label>
-          <h4>Переместить в угол</h4>
+          <p>${t("The panel is fully visible on hover and during confirmation.", "При наведении и подтверждении панель видна полностью.")}</p>
+          <label class="fullscreen" for="fullscreen">${t("Show in fullscreen player", "Показывать в полноэкранном плеере")}<input type="checkbox" role="switch" id="fullscreen"></label>
+          <h4>${t("Move to corner", "Переместить в угол")}</h4>
           <div id="corners">
-            <button data-corner="tl" aria-label="Слева вверху">↖</button>
-            <button data-corner="tr" aria-label="Справа вверху">↗</button>
-            <button data-corner="bl" aria-label="Слева внизу">↙</button>
-            <button data-corner="br" aria-label="Справа внизу">↘</button>
+            <button data-corner="tl" aria-label="${t("Top left", "Слева вверху")}">↖</button>
+            <button data-corner="tr" aria-label="${t("Top right", "Справа вверху")}">↗</button>
+            <button data-corner="bl" aria-label="${t("Bottom left", "Слева внизу")}">↙</button>
+            <button data-corner="br" aria-label="${t("Bottom right", "Справа внизу")}">↘</button>
           </div>
-          <p>Потяните за заголовок, чтобы поставить панель в любое место.</p>
-          <div class="actions"><button id="resetView">Сбросить</button><button id="doneView">Готово</button></div>
+          <p>${t("Drag the header to position the panel anywhere.", "Потяните за заголовок, чтобы поставить панель в любое место.")}</p>
+          <div class="actions"><button id="resetView">${t("Reset", "Сбросить")}</button><button id="doneView">${t("Done", "Готово")}</button></div>
         </section>
         <section id="panel">
-          <div id="layouts" role="group" aria-label="Обозначения кнопок">
-            <button data-layout="auto">Авто</button>
+          <div id="layouts" role="group" aria-label="${t("Button labels", "Обозначения кнопок")}">
+            <button data-layout="auto">${t("Auto", "Авто")}</button>
             <button data-layout="xbox">Xbox</button>
             <button data-layout="ps">PlayStation</button>
           </div>
           <small id="device"></small>
-          <p id="fullscreenNote" hidden>Полноэкранное видео · для настроек и включения отправки выйдите из полного экрана.</p>
+          <p id="fullscreenNote" hidden>${t("Exit fullscreen to change settings or enable live tips.", "Полноэкранное видео · для настроек и включения отправки выйдите из полного экрана.")}</p>
           <div id="tabs" class="row" hidden>
-            <button id="singleTab" aria-pressed="true">Одиночные</button>
-            <button id="seriesTab" aria-pressed="false">Серии</button>
+            <button id="singleTab" aria-pressed="true">${t("Single tips", "Одиночные")}</button>
+            <button id="seriesTab" aria-pressed="false">${t("Sequences", "Серии")}</button>
           </div>
           <div id="status" role="status" aria-live="polite"></div>
           <div id="budget"></div>
           <div id="run" hidden>
-            <progress id="progress" aria-label="Выполнено шагов" max="1" value="0"></progress>
+            <progress id="progress" aria-label="${t("Steps completed", "Выполнено шагов")}" max="1" value="0"></progress>
             <p id="remaining"></p>
-            <div class="actions"><button id="freeze">Пауза</button><button id="halt">Стоп</button></div>
+            <div class="actions"><button id="freeze">${t("Pause", "Пауза")}</button><button id="halt">${t("Stop", "Стоп")}</button></div>
             <p id="pauseHelp"></p>
           </div>
           <div id="patterns" hidden></div>
-          <p id="seriesHelp" hidden>Нажмите строку для настройки. Для запуска нажмите стрелку или соответствующую правую кнопку. Порог действует на сумму всей серии.</p>
+          <p id="seriesHelp" hidden>${t("Select a row to edit. Press the D-pad or the matching face button to start. The threshold applies to the entire sequence.", "Нажмите строку для настройки. Для запуска нажмите стрелку или соответствующую правую кнопку. Порог действует на сумму всей серии.")}</p>
           <div id="grid"></div>
           <p id="summary"></p>
           <p id="singleHelp"></p>
           <p id="switchHelp"></p>
           <p id="panelHelp"></p>
-          <div class="actions" id="options"><button id="session">Сеанс</button><button id="devices">Геймпады</button><button id="settings">Профили</button><button id="transfer">Импорт / экспорт</button><button id="probe">Проверка формы</button></div>
-          <div class="actions"><button id="arm">Включить отправку</button></div>
-          <p id="safety">В тесте списаний нет. Esc отменяет выбор. Смена вкладки выключает отправку.</p>
+          <div class="actions" id="options"><button id="session">${t("Session", "Сеанс")}</button><button id="devices">${t("Controllers", "Геймпады")}</button><button id="settings">${t("Profiles", "Профили")}</button><button id="transfer">${t("Import / export", "Импорт / экспорт")}</button><button id="probe">${t("Check form", "Проверка формы")}</button></div>
+          <div class="actions"><button id="arm">${t("Enable live tips", "Включить отправку")}</button></div>
+          <p id="safety">${t("Test mode spends no tokens. Esc cancels a selection. Switching tabs disables live tips.", "В тесте списаний нет. Esc отменяет выбор. Смена вкладки выключает отправку.")}</p>
           <details id="updates" hidden>
-            <summary>Обновления · <strong id="edition"></strong></summary>
-            <p>Stable - основной канал. Beta - для проверки новых функций. Автообновления выполняет Violentmonkey.</p>
-            <p>Для смены канала подтвердите замену скрипта в расширении и обновите вкладки комнат. Не удаляйте скрипт.</p>
+            <summary>${t("Updates · ", "Обновления · ")}<strong id="edition"></strong></summary>
+            <p>${t("Stable is the default channel. Beta previews new features. Violentmonkey handles updates.", "Stable - основной канал. Beta - для проверки новых функций. Автообновления выполняет Violentmonkey.")}</p>
+            <p>${t("To switch channels, confirm replacement in the extension and reload room tabs. Keep the script installed.", "Для смены канала подтвердите замену скрипта в расширении и обновите вкладки комнат. Не удаляйте скрипт.")}</p>
             <a id="switchChannel" target="_blank" rel="noopener noreferrer"></a>
           </details>
         </section>
         <section id="designer" hidden>
           <h4 id="patternKey"></h4>
-          <label>Название<input id="patternName" maxlength="32" autocomplete="off" placeholder="Моя серия"></label>
-          <p><label>Суммы по порядку<textarea id="steps" rows="2" maxlength="1400" placeholder="2;5;10" spellcheck="false"></textarea></label></p>
-          <p>Разделяйте суммы точкой с запятой. Для своей паузы после шага напишите <strong>5@2</strong> - 5 токенов, затем 2 секунды.</p>
+          <label>${t("Name", "Название")}<input id="patternName" maxlength="32" autocomplete="off" placeholder="${t("My sequence", "Моя серия")}"></label>
+          <p><label>${t("Amounts in order", "Суммы по порядку")}<textarea id="steps" rows="2" maxlength="1400" placeholder="2;5;10" spellcheck="false"></textarea></label></p>
+          <p>${t("Separate amounts with semicolons. To set the delay after one step, enter ", "Разделяйте суммы точкой с запятой. Для своей паузы после шага напишите ")}<strong>5@2</strong>${t(" for 5 tokens followed by a 2-second delay.", " - 5 токенов, затем 2 секунды.")}</p>
           <div class="row">
-            <label>Общая пауза, с<input id="spacing" type="number" min="1" max="3600"></label>
-            <label>Повторов списка<input id="cycles" type="number" min="1" max="100"></label>
+            <label>${t("Default delay, s", "Общая пауза, с")}<input id="spacing" type="number" min="1" max="3600"></label>
+            <label>${t("Repeat count", "Повторов списка")}<input id="cycles" type="number" min="1" max="100"></label>
           </div>
           <div id="estimate" aria-live="polite">
             <strong id="cost"></strong><small id="length"></small>
             <div id="flow"></div>
           </div>
           <p id="invalid" role="alert"></p>
-          <p>До 100 отправок. Паузы от 1 до 3600 с. Время ориентировочное. После последнего шага паузы нет.</p>
-          <div class="actions"><button id="discard">Назад</button><button id="erase">Отключить</button><button id="store">Сохранить</button></div>
+          <p>${t("Up to 100 tips. Delays from 1 to 3600 s. Times are estimates. No delay after the last step.", "До 100 отправок. Паузы от 1 до 3600 с. Время ориентировочное. После последнего шага паузы нет.")}</p>
+          <div class="actions"><button id="discard">${t("Back", "Назад")}</button><button id="erase">${t("Disable", "Отключить")}</button><button id="store">${t("Save", "Сохранить")}</button></div>
         </section>
         <section id="editor" hidden>
-          <div class="row"><select id="list" aria-label="Профиль комнаты"></select><button id="copy">Создать копию</button></div>
-          <p><label>Имя комнаты<input id="name" maxlength="50" autocomplete="off"></label></p>
-          <label>Без подтверждения до <input type="number" min="0" max="999999" id="limit"> ток. включительно</label>
-          <p>0 в пороге - подтверждать всё. 0 в сумме отключает кнопку. Слева указана стрелка крестовины, справа - кнопка на лицевой панели.</p>
+          <div class="row"><select id="list" aria-label="${t("Room profile", "Профиль комнаты")}"></select><button id="copy">${t("Copy profile", "Создать копию")}</button></div>
+          <p><label>${t("Room name", "Имя комнаты")}<input id="name" maxlength="50" autocomplete="off"></label></p>
+          <label>${t("Send without confirmation up to ", "Без подтверждения до ")}<input type="number" min="0" max="999999" id="limit">${t(" tokens", " ток. включительно")}</label>
+          <p>${t("A threshold of 0 requires confirmation every time. A tip of 0 disables that button. D-pad on the left, face button on the right.", "0 в пороге - подтверждать всё. 0 в сумме отключает кнопку. Слева указана стрелка крестовины, справа - кнопка на лицевой панели.")}</p>
           <div id="entries"></div>
           <footer><div id="error" role="alert"></div>
-          <div class="actions"><button id="back">Назад</button><button id="remove">Удалить</button><button id="save">Сохранить</button></div></footer>
+          <div class="actions"><button id="back">${t("Back", "Назад")}</button><button id="remove">${t("Delete", "Удалить")}</button><button id="save">${t("Save", "Сохранить")}</button></div></footer>
         </section>
       </main>
       <dialog id="config" aria-labelledby="configTitle">
-        <h3 id="configTitle">Перенос настроек</h3>
-        <p>Экспорт включает имена комнат, суммы, пороги, серии, раскладку и вид панели. Храните файл в надёжном месте.</p>
+        <h3 id="configTitle">${t("Transfer settings", "Перенос настроек")}</h3>
+        <p>${t("Exports include room names, amounts, thresholds, sequences, layout, language, session and panel settings. Keep this file private.", "Экспорт включает имена комнат, суммы, пороги, серии, раскладку, язык, настройки сеанса и панели. Храните файл в надёжном месте.")}</p>
         <div class="actions">
-          <button id="exportYaml">Экспорт YAML</button>
+          <button id="exportYaml">${t("Export YAML", "Экспорт YAML")}</button>
           <input type="file" id="yamlFile" accept=".yaml,.yml" hidden>
-          <button id="pickYaml">Выбрать YAML</button>
+          <button id="pickYaml">${t("Choose YAML", "Выбрать YAML")}</button>
         </div>
-        <p>Выберите файл TipPad до 1 МиБ. Сверьте суммы перед импортом. Остальные комнаты сохранятся.</p>
-        <div id="preview" role="region" aria-label="Предпросмотр импорта" tabindex="0"></div>
-        <label id="replaceRow" hidden><input type="checkbox" id="replaceYaml"> Разрешить замену профилей или повышение лимита сеанса</label>
+        <p>${t("Choose a TipPad file up to 1 MiB. Check the amounts before importing. Other rooms will be kept.", "Выберите файл TipPad до 1 МиБ. Сверьте суммы перед импортом. Остальные комнаты сохранятся.")}</p>
+        <div id="preview" role="region" aria-label="${t("Import preview", "Предпросмотр импорта")}" tabindex="0"></div>
+        <label id="replaceRow" hidden><input type="checkbox" id="replaceYaml">${t(" Allow profile replacement or a higher session limit", " Разрешить замену профилей или повышение лимита сеанса")}</label>
         <p id="transferError" role="alert"></p>
-        <div class="actions"><button id="closeYaml">Закрыть</button><button id="applyYaml" disabled>Импортировать</button></div>
+        <div class="actions"><button id="closeYaml">${t("Close", "Закрыть")}</button><button id="applyYaml" disabled>${t("Import", "Импортировать")}</button></div>
       </dialog>`;
     const $ = (id) => root.getElementById(id);
     const main = root.querySelector("main");
@@ -1369,7 +1485,9 @@
       const beta = version.includes("-beta.");
       $("edition").textContent = (beta ? "Beta " : "Stable ") + version;
       const link = $("switchChannel");
-      link.textContent = beta ? "Вернуться на Stable" : "Перейти на Beta";
+      link.textContent = beta
+        ? t("Switch back to Stable", "Вернуться на Stable")
+        : t("Switch to Beta", "Перейти на Beta");
       link.href = beta
         ? "https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js"
         : "https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js";
@@ -1379,7 +1497,8 @@
           event.preventDefault();
           return;
         }
-        if (live || active) stop("Отправка выключена · обновления");
+        if (live || active)
+          stop(t("Live tips disabled · updates", "Отправка выключена · обновления"));
       });
     }
     const storage = "roomProfiles.v1";
@@ -1391,10 +1510,12 @@
     function drawBudget() {
       const { limit } = prefsControl;
       const info =
-        "Учтено " +
-        spent +
-        " ток. · " +
-        (limit ? "Осталось " + Math.max(0, limit - spent) + " из " + limit : "Без лимита");
+        t("Counted ", "Учтено ") +
+        tokenCount(spent) +
+        " · " +
+        (limit
+          ? t("Remaining ", "Осталось ") + Math.max(0, limit - spent) + t(" of ", " из ") + limit
+          : t("No limit", "Без лимита"));
       if ($("budget").textContent !== info) $("budget").textContent = info;
       $("budget").classList.toggle("exhausted", !!limit && spent >= limit);
       if ($("meter").textContent !== info) $("meter").textContent = info;
@@ -1407,10 +1528,13 @@
     function checkBudget(amount = 0) {
       session.check();
       if (!live || readSpend() !== spent || !unchanged())
-        throw Error("Изменились настройки или счётчик сеанса");
+        throw Error(
+          t("Settings or session total changed", "Изменились настройки или счётчик сеанса"),
+        );
       if (amount && prefsControl.limit && spent + amount > prefsControl.limit)
         throw Error(
-          "Превышен лимит сеанса · осталось " + Math.max(0, prefsControl.limit - spent) + " ток.",
+          t("Session limit exceeded · remaining ", "Превышен лимит сеанса · осталось ") +
+            tokenCount(Math.max(0, prefsControl.limit - spent)),
         );
     }
     // Reserve immediately before the click. A missing receipt cannot establish
@@ -1423,7 +1547,12 @@
     }
     function reportAttempt(message) {
       if (live && prefsControl.limit && spent >= prefsControl.limit)
-        stop("Лимит исчерпан · отправка выключена. " + message);
+        stop(
+          t(
+            "Session limit reached · live tips disabled. ",
+            "Лимит исчерпан · отправка выключена. ",
+          ) + message,
+        );
       else status(message);
       cooldown = performance.now() + 800;
     }
@@ -1438,7 +1567,9 @@
         !Array.isArray(stored) ||
         stored.some((x) => !Array.isArray(x) || !roomOK(x[0]) || !valid(x[1]))
       )
-        throw Error("Ошибка профилей. Отправка заблокирована");
+        throw Error(
+          t("Invalid profiles. Live tips are blocked", "Ошибка профилей. Отправка заблокирована"),
+        );
       const result = new Map(stored);
       if (!result.has(starter)) result.set(starter, { limit: 15, slots: original });
       return result;
@@ -1469,16 +1600,16 @@
       host.isConnected &&
       view.controlsReady(live && (busy || machine?.pending));
     function status(message, sec) {
-      const text = message + (sec ? " · " + sec + " с" : "");
+      const text = message + (sec ? " · " + sec + t(" s", " с") : "");
       if ($("status").textContent !== text) $("status").textContent = text;
       if (!main.hidden || !document.fullscreenElement) return;
       const heading =
-        (live ? "ТОКЕНЫ" : "ТЕСТ") +
+        (live ? t("LIVE", "ТОКЕНЫ") : t("TEST", "ТЕСТ")) +
         " · " +
         name +
-        (series ? " · СЕРИИ" : "") +
+        (series ? t(" · SEQUENCES", " · СЕРИИ") : "") +
         (live && prefsControl.limit
-          ? " · осталось " + Math.max(0, prefsControl.limit - spent)
+          ? t(" · remaining ", " · осталось ") + Math.max(0, prefsControl.limit - spent)
           : "");
       if ($("noticeMode").textContent !== heading) $("noticeMode").textContent = heading;
       if ($("noticeText").textContent !== text) $("noticeText").textContent = text;
@@ -1500,18 +1631,22 @@
         stoppedRun = true;
         if (message)
           message +=
-            " · шагов " +
+            t(" · steps ", " · шагов ") +
             active.done +
             "/" +
             active.tip.steps.length +
-            (active.awaiting ? " · проверьте последнее списание" : "");
+            (active.awaiting
+              ? t(" · check the last charge", " · проверьте последнее списание")
+              : "");
         active = null;
         $("run").hidden = true;
       }
       main.classList.remove("running");
       main.classList.toggle("live", live);
-      $("mode").textContent = live ? "ТОКЕНЫ" : "ТЕСТ";
-      $("arm").textContent = live ? "Выключить отправку" : "Включить отправку";
+      $("mode").textContent = live ? t("LIVE", "ТОКЕНЫ") : t("TEST", "ТЕСТ");
+      $("arm").textContent = live
+        ? t("Disable live tips", "Выключить отправку")
+        : t("Enable live tips", "Включить отправку");
       if (message) status(message);
     }
     function fullscreenChanged() {
@@ -1519,17 +1654,28 @@
       // Invalidate unfinished gestures and async work. Never resume a series
       // or re-arm a session that was already stopped.
       if (busy && (!active || active.sending || active.awaiting)) {
-        stop("Отправка остановлена · проверьте форму и баланс");
+        stop(
+          t(
+            "Sending stopped · check the form and balance",
+            "Отправка остановлена · проверьте форму и баланс",
+          ),
+        );
         return;
       }
       const action = active
-        ? "Серия остановлена"
+        ? t("Sequence stopped", "Серия остановлена")
         : machine?.pending
-          ? "Выбор отменён"
+          ? t("Selection cancelled", "Выбор отменён")
           : series
-            ? "Серии"
-            : "Одиночные чаевые";
-      stop(action + (live ? " · отправка включена" : " · без списаний"), true);
+            ? t("Sequences", "Серии")
+            : t("Single tips", "Одиночные чаевые");
+      stop(
+        action +
+          (live
+            ? t(" · live tips enabled", " · отправка включена")
+            : t(" · no charge", " · без списаний")),
+        true,
+      );
     }
     function labelEditor() {
       $("entries")
@@ -1540,8 +1686,9 @@
         .forEach((row, i) => {
           row.firstChild.textContent = layout.keys[i % 4];
           const [num, desc] = row.querySelectorAll("input");
-          num.ariaLabel = layout.banks[Math.floor(i / 4)] + " " + layout.keys[i % 4] + ", токены";
-          desc.ariaLabel = "Название для " + num.ariaLabel;
+          num.ariaLabel =
+            layout.banks[Math.floor(i / 4)] + " " + layout.keys[i % 4] + t(", tokens", ", токены");
+          desc.ariaLabel = t("Label for ", "Название для ") + num.ariaLabel;
         });
     }
     function labelGrid() {
@@ -1556,14 +1703,30 @@
         button.setAttribute("aria-pressed", String(choice === button.dataset.layout));
       }
       $("singleHelp").textContent =
-        "Слева используйте крестовину, справа - " +
+        t(
+          "Use the D-pad on the left or these buttons on the right · ",
+          "Слева используйте крестовину, справа - ",
+        ) +
         layout.faces +
-        ". Для следующих строк сначала зажмите верхнюю кнопку или полностью выжмите курок на той же стороне.";
-      $("switchHelp").textContent = "Удерживайте " + layout.sticks + " 0,8 с для смены режима.";
-      $("panelHelp").textContent =
-        "Свернуть или развернуть панель - дважды нажмите " + layout.sticks + ".";
+        t(
+          ". For the other rows, first hold the bumper or fully press the trigger on the same side.",
+          ". Для следующих строк сначала зажмите верхнюю кнопку или полностью выжмите курок на той же стороне.",
+        );
+      $("switchHelp").textContent =
+        t("Hold ", "Удерживайте ") +
+        layout.sticks +
+        t(" for 0.8 s to switch modes.", " 0,8 с для смены режима.");
+      $("panelHelp").textContent = t(
+        "Double-click " + layout.sticks + " to collapse or expand the panel.",
+        "Свернуть или развернуть панель - дважды нажмите " + layout.sticks + ".",
+      );
       $("pauseHelp").textContent =
-        layout.banks[1] + " - пауза и продолжение. Любая другая кнопка или Esc - стоп.";
+        t("Press ", "") +
+        layout.banks[1] +
+        t(
+          " to pause or resume. Any other button or Esc stops the sequence.",
+          " - пауза и продолжение. Любая другая кнопка или Esc - стоп.",
+        );
       labelGrid();
       labelEditor();
       $("patterns")
@@ -1575,7 +1738,8 @@
       // Stopping a run moves the panel. Apply the choice before the pointer leaves the button.
       const applyChoice = (e) => {
         if (!e.isTrusted || disposed || room() !== name) return;
-        if (!stoppedRun || live || arming || active) stop("Тест · отпустите кнопки геймпада");
+        if (!stoppedRun || live || arming || active)
+          stop(t("Test · release the controller buttons", "Тест · отпустите кнопки геймпада"));
         else machine?.reset();
         choice = preference(button.dataset.layout);
         layout = chooseLayout(choice, readPad()?.id);
@@ -1583,7 +1747,13 @@
         try {
           GM_setValue(layoutKey, choice);
         } catch {
-          if (!stoppedRun) status("Обозначения выбраны только для этой вкладки");
+          if (!stoppedRun)
+            status(
+              t(
+                "Button labels only apply to this tab",
+                "Обозначения выбраны только для этой вкладки",
+              ),
+            );
         }
       };
       button.addEventListener("pointerdown", (e) => {
@@ -1595,7 +1765,7 @@
     }
     function selectMode(next) {
       if (!profile || busy || active) return;
-      if (arming && !live) stop("Включение отменено");
+      if (arming && !live) stop(t("Activation cancelled", "Включение отменено"));
       series = next;
       stoppedRun = false;
       $("singleTab").setAttribute("aria-pressed", String(!series));
@@ -1618,7 +1788,7 @@
         card.innerHTML = "<b></b><span></span><i></i>";
         card.firstChild.textContent = layout.keys[i];
         const title = card.children[1];
-        title.textContent = tip ? tip.label : "Настроить серию";
+        title.textContent = tip ? tip.label : t("Set up sequence", "Настроить серию");
         if (tip) {
           const small = document.createElement("small");
           const preview = tip.steps
@@ -1629,11 +1799,11 @@
             preview +
             (tip.steps.length > 5 ? " …" : "") +
             " · " +
-            tip.steps.length +
-            " шт. · " +
+            tipCount(tip.steps.length) +
+            " · " +
             durationText(tip.duration);
           title.append(small);
-          card.lastChild.textContent = tip.amount + " ток.";
+          card.lastChild.textContent = tokenCount(tip.amount);
           card.lastChild.classList.toggle("ask", tip.amount > profile.limit);
         } else card.lastChild.textContent = "+";
         card.onclick = (e) => {
@@ -1642,8 +1812,10 @@
         $("patterns").append(card);
       });
       status(
-        (live ? "ТОКЕНЫ" : "Тест") +
-          (series ? " · выберите серию на геймпаде" : " · одиночные чаевые"),
+        (live ? t("LIVE", "ТОКЕНЫ") : t("Test", "Тест")) +
+          (series
+            ? t(" · choose a sequence on the controller", " · выберите серию на геймпаде")
+            : t(" · single tips", " · одиночные чаевые")),
       );
     }
     function render() {
@@ -1669,7 +1841,12 @@
       }
       profile = profiles.get(name);
       if (!profile) {
-        status("Нет профиля для этой комнаты. Создайте копию в разделе «Профили».");
+        status(
+          t(
+            "No profile for this room. Open Profiles and copy a profile.",
+            "Нет профиля для этой комнаты. Создайте копию в разделе «Профили».",
+          ),
+        );
         return;
       }
       $("tabs").hidden = $("switchHelp").hidden = false;
@@ -1688,16 +1865,19 @@
           "span",
           amount || "–",
           !amount ? "off" : amount > profile.limit ? "ask" : "free",
-        ).title = label + (seconds ? " · " + seconds + " с" : "");
+        ).title = label + (seconds ? " · " + seconds + t(" s", " с") : "");
       });
       labelGrid();
       $("summary").textContent = profile.limit
-        ? "До " +
-          profile.limit +
-          " ток. включительно сразу. Фиолетовые суммы требуют подтверждения."
-        : "Все суммы требуют подтверждения.";
+        ? t("Tips up to ", "До ") +
+          tokenCount(profile.limit) +
+          t(
+            " go through immediately. Purple amounts require confirmation.",
+            " включительно сразу. Фиолетовые суммы требуют подтверждения.",
+          )
+        : t("All amounts require confirmation.", "Все суммы требуют подтверждения.");
       $("probe").disabled = false;
-      if (!series) status("Тест · нажмите кнопку геймпада");
+      if (!series) status(t("Test · press a controller button", "Тест · нажмите кнопку геймпада"));
     }
 
     function edit(key, copy = false) {
@@ -1721,7 +1901,7 @@
         num.value = amount;
         desc.value = label;
         // Assign the accessible names together with the visible labels below.
-        desc.title = seconds ? "Интервал " + seconds + " с" : "";
+        desc.title = seconds ? t("Interval ", "Интервал ") + seconds + t(" s", " с") : "";
         $("entries").append(row);
       });
       labelEditor();
@@ -1739,7 +1919,12 @@
       try {
         const latest = load();
         if (JSON.stringify([...latest]) !== JSON.stringify([...profiles]))
-          throw Error("Профили изменены в другой вкладке. Откройте настройки заново.");
+          throw Error(
+            t(
+              "Profiles changed in another tab. Reopen settings.",
+              "Профили изменены в другой вкладке. Откройте настройки заново.",
+            ),
+          );
         if (p) latest.set(key, p);
         else latest.delete(key);
         GM_setValue(storage, [...latest]);
@@ -1760,7 +1945,7 @@
       $("view").hidden = $("panel").hidden = $("compact").hidden = $("collapse").hidden = true;
       $("designer").hidden = false;
       $("patternKey").textContent = layout.keys[i] + " · " + name;
-      $("patternName").value = item?.name ?? "Серия " + (i + 1);
+      $("patternName").value = item?.name ?? t("Sequence ", "Серия ") + (i + 1);
       $("steps").value = item?.line ?? "";
       $("spacing").value = item?.seconds ?? 1;
       $("cycles").value = item?.repeat ?? 1;
@@ -1784,13 +1969,20 @@
         const tip = plan(pattern);
         $("store").disabled = false;
         $("cost").textContent =
-          tip.amount +
-          " ток. · " +
-          (tip.amount > profile.limit ? "с подтверждением" : "без подтверждения");
+          tokenCount(tip.amount) +
+          " · " +
+          (tip.amount > profile.limit
+            ? t("confirmation required", "с подтверждением")
+            : t("no confirmation", "без подтверждения"));
         $("length").textContent =
-          "Отправок " + tip.steps.length + " · по таймеру " + durationText(tip.duration);
+          t(tipCount(tip.steps.length), "Отправок " + tip.steps.length) +
+          t(" · scheduled time ", " · по таймеру ") +
+          durationText(tip.duration);
         $("flow").textContent = tip.steps
-          .map((s, i) => s.amount + (i < tip.steps.length - 1 ? " → " + s.wait + " с → " : ""))
+          .map(
+            (s, i) =>
+              s.amount + (i < tip.steps.length - 1 ? " → " + s.wait + t(" s → ", " с → ") : ""),
+          )
           .join("");
         return pattern;
       } catch (e) {
@@ -1810,7 +2002,7 @@
       if (item) savePattern(item);
     });
     click("erase", () => {
-      if (confirm("Отключить эту серию?")) savePattern(null);
+      if (confirm(t("Disable this sequence?", "Отключить эту серию?"))) savePattern(null);
     });
     click("singleTab", () => selectMode(false));
     click("seriesTab", () => selectMode(true));
@@ -1834,13 +2026,17 @@
     click("back", closeEditor);
     click("remove", () => {
       const key = $("list").value;
-      if (key !== starter && confirm("Удалить профиль " + key + "?")) write(key, null);
+      if (key !== starter && confirm(t("Delete profile ", "Удалить профиль ") + key + "?"))
+        write(key, null);
     });
     click("save", () => {
       const key = $("name").value.trim().toLowerCase();
       const copy = !$("name").readOnly;
       if (!roomOK(key) || (copy && profiles.has(key))) {
-        $("error").textContent = "Укажите уникальное имя комнаты из латинских букв, цифр и _.";
+        $("error").textContent = t(
+          "Enter a unique room name using letters A-Z, numbers and underscores.",
+          "Укажите уникальное имя комнаты из латинских букв, цифр и _.",
+        );
         return;
       }
       const base = profiles.get($("list").value);
@@ -1861,7 +2057,10 @@
         patterns: patternsFor(base, $("list").value),
       };
       if (!valid(p)) {
-        $("error").textContent = "Нужны целые суммы и порог от 0 до 999999.";
+        $("error").textContent = t(
+          "Use whole numbers from 0 to 999999 for the amounts and threshold.",
+          "Нужны целые суммы и порог от 0 до 999999.",
+        );
         return;
       }
       write(key, p);
@@ -1872,12 +2071,35 @@
       () => {
         gesture.reset();
         if (live || arming || active || busy || machine?.pending)
-          stop("Тест · управление сброшено");
+          stop(t("Test · controls reset", "Тест · управление сброшено"));
         else machine?.reset();
       },
       click,
       fullscreenChanged,
     );
+    const selector = $("language");
+    selector.value = language;
+    selector.onchange = (event) => {
+      const next = selector.value;
+      if (
+        !event.isTrusted ||
+        disposed ||
+        room() !== name ||
+        $("appearance").hidden ||
+        (next !== "en" && next !== "ru") ||
+        next === language
+      )
+        return;
+      stop();
+      try {
+        saveConfig([[languageKey, next, readLanguage()]]);
+      } catch (e) {
+        selector.value = language;
+        $("languageError").textContent = e.message;
+        return;
+      }
+      replacePanel(name, { reopenSettings: true });
+    };
     const config = $("config");
     let pendingImport,
       importId = 0;
@@ -1891,6 +2113,7 @@
     }
     function snapshotConfig() {
       return {
+        language: readLanguage(),
         profiles: load(),
         controls: loadControls(),
         layout: preference(GM_getValue(layoutKey, "auto")),
@@ -1899,7 +2122,7 @@
     }
     click("transfer", () => {
       if (busy || active || config.open) return;
-      stop("Тест · перенос настроек");
+      stop(t("Test · transfer settings", "Тест · перенос настроек"));
       gesture.reset();
       resetImport();
       config.showModal();
@@ -1935,41 +2158,50 @@
       const id = importId;
       try {
         if (!/\.ya?ml$/i.test(file.name) || file.size > configLimit)
-          throw Error("Выберите файл .yaml или .yml до 1 МиБ");
+          throw Error(
+            t("Choose a .yaml or .yml file up to 1 MiB", "Выберите файл .yaml или .yml до 1 МиБ"),
+          );
         const bytes = await file.arrayBuffer();
         if (id !== importId || !config.open || disposed || room() !== name) return;
         const incoming = readConfig(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
         const before = snapshotConfig();
         const preview = [];
+        if (incoming.language)
+          preview.push(t("Language · ", "Язык · ") + languageNames[incoming.language]);
         let replace = false;
         if (incoming.controls) {
           const { limit, strength } = incoming.controls;
           if (before.controls.limit && (!limit || limit > before.controls.limit)) replace = true;
           preview.push(
-            "Лимит сеанса · " +
-              (limit ? limit + " ток." : "без ограничения") +
-              "\nВибрация · " +
+            t("Session limit · ", "Лимит сеанса · ") +
+              (limit ? tokenCount(limit) : t("unlimited", "без ограничения")) +
+              t("\nVibration · ", "\nВибрация · ") +
               strength +
-              "%\nСчётчик сеанса сохранится",
+              t("%\nThe session total will be kept", "%\nСчётчик сеанса сохранится"),
           );
         }
         if (incoming.layout)
           preview.push(
-            "Раскладка · " + { auto: "Авто", xbox: "Xbox", ps: "PlayStation" }[incoming.layout],
+            t("Button layout · ", "Раскладка · ") +
+              { auto: t("Auto", "Авто"), xbox: "Xbox", ps: "PlayStation" }[incoming.layout],
           );
         if (incoming.panel) {
           const p = incoming.panel;
           // Backups made before 1.6 do not override this local preference.
           if (p.fullscreen === undefined) p.fullscreen = before.panel.fullscreen === true;
           preview.push(
-            "Панель · масштаб " +
+            t("Panel · scale ", "Панель · масштаб ") +
               p.scale +
-              "% · непрозрачность " +
+              t("% · opacity ", "% · непрозрачность ") +
               p.opacity +
               "% · " +
-              (p.collapsed ? "свёрнута" : p.compact ? "мини" : "полная") +
-              "\nВ полноэкранном плеере · " +
-              (p.fullscreen ? "показывать" : "скрывать"),
+              (p.collapsed
+                ? t("collapsed", "свёрнута")
+                : p.compact
+                  ? t("compact", "мини")
+                  : t("full", "полная")) +
+              t("\nFullscreen player · ", "\nВ полноэкранном плеере · ") +
+              (p.fullscreen ? t("show", "показывать") : t("hide", "скрывать")),
           );
         }
         for (const [key, p] of incoming.profiles) {
@@ -1980,14 +2212,18 @@
               writeConfig({ profiles: new Map([[key, p]]) });
           if (changed) replace = true;
           preview.push(
-            (changed ? "Заменить" : old ? "Без изменений" : "Добавить") +
+            (changed
+              ? t("Replace", "Заменить")
+              : old
+                ? t("Unchanged", "Без изменений")
+                : t("Add", "Добавить")) +
               " · " +
               key +
-              "\nБез подтверждения до " +
-              p.limit +
-              " ток.\n" +
+              t("\nSend without confirmation up to ", "\nБез подтверждения до ") +
+              tokenCount(p.limit) +
+              "\n" +
               p.slots.map(([amount]) => amount).join(" · ") +
-              "\nСерии, всего токенов · " +
+              t("\nSequence totals in tokens · ", "\nСерии, всего токенов · ") +
               p.patterns.map((entry) => (entry ? plan(entry).amount : "–")).join(" / "),
           );
         }
@@ -2019,10 +2255,16 @@
             id !== importId ||
             (pendingImport.replace && !$("replaceYaml").checked)
           )
-            throw Error("Импорт отменён");
+            throw Error(t("Import cancelled", "Импорт отменён"));
           if (writeConfig(snapshotConfig()) !== writeConfig(before))
-            throw Error("Настройки изменились в другой вкладке. Выберите файл заново.");
+            throw Error(
+              t(
+                "Settings changed in another tab. Choose the file again.",
+                "Настройки изменились в другой вкладке. Выберите файл заново.",
+              ),
+            );
           const updates = [];
+          if (incoming.language) updates.push([languageKey, incoming.language, before.language]);
           if (incoming.controls) updates.push([controlsKey, incoming.controls, before.controls]);
           if (incoming.layout) updates.push([layoutKey, incoming.layout, before.layout]);
           if (incoming.panel) updates.push(["panelView.v1", incoming.panel, before.panel]);
@@ -2031,6 +2273,7 @@
           // A merge must still fit into a single restorable backup.
           configFile({
             profiles: merged,
+            language: incoming.language ?? before.language,
             controls: incoming.controls ?? before.controls,
             panel: incoming.panel ?? before.panel,
             layout: incoming.layout ?? before.layout,
@@ -2046,6 +2289,8 @@
         return;
       }
       config.close();
+      if (incoming.language && incoming.language !== language)
+        return replacePanel(name, { importedCount: incoming.profiles.size });
       if (incoming.panel) view.restore(incoming.panel);
       if (incoming.layout) {
         choice = incoming.layout;
@@ -2054,8 +2299,16 @@
         refreshLabels();
       }
       render();
-      status("Импорт выполнен · ТЕСТ · профилей в файле " + incoming.profiles.size);
+      showImported(incoming.profiles.size);
     });
+    function showImported(count) {
+      status(
+        t(
+          "Import complete · TEST · profiles in file ",
+          "Импорт выполнен · ТЕСТ · профилей в файле ",
+        ) + count,
+      );
+    }
 
     let padIssue = "";
     // A Keychron receiver can expose a joystick alongside its keyboard interfaces.
@@ -2066,11 +2319,26 @@
     function readPad(connected = connectedPads()) {
       const pads = connected.filter(compatible);
       if (pads.length === 1) return pads[0];
-      if (pads.length > 1) padIssue = "Оставьте подключённым один совместимый геймпад";
-      else if (!connected.length) padIssue = "Подключите геймпад и нажмите любую кнопку";
+      if (pads.length > 1)
+        padIssue = t(
+          "Keep only one compatible controller connected",
+          "Оставьте подключённым один совместимый геймпад",
+        );
+      else if (!connected.length)
+        padIssue = t(
+          "Connect a controller and press any button",
+          "Подключите геймпад и нажмите любую кнопку",
+        );
       else if (connected.every((p) => keychron.test(p.id)))
-        padIssue = "Keychron пропущен · подключите геймпад и нажмите любую кнопку";
-      else padIssue = "Нет стандартной раскладки Gamepad API с 16 кнопками или более";
+        padIssue = t(
+          "Keychron ignored · connect a controller and press any button",
+          "Keychron пропущен · подключите геймпад и нажмите любую кнопку",
+        );
+      else
+        padIssue = t(
+          "No controller with a standard Gamepad API layout and at least 16 buttons",
+          "Нет стандартной раскладки Gamepad API с 16 кнопками или более",
+        );
       return null;
     }
     const identity = (pad) => pad && JSON.stringify([pad.index, pad.id, pad.buttons.length]);
@@ -2132,7 +2400,7 @@
         .replace(/(?:[\da-f]{2}[:-]){5}[\da-f]{2}|\b[\da-f]{10,}\b/gi, "")
         .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "")
         .trim();
-      return title.length > 48 ? title.slice(0, 47) + "…" : title || "Контроллер";
+      return title.length > 48 ? title.slice(0, 47) + "…" : title || t("Controller", "Контроллер");
     }
     let deviceSnapshot = "",
       vibrationCheck = 0;
@@ -2144,35 +2412,43 @@
         devices = connectedPads();
         chosen = readPad(devices);
       } catch {
-        padIssue = "Браузер не предоставил доступ к геймпадам";
+        padIssue = t(
+          "Browser access to controllers is unavailable",
+          "Браузер не предоставил доступ к геймпадам",
+        );
       }
       const rows = devices.map((pad) => {
         const reason = keychron.test(pad.id)
-          ? "Пропущен · Keychron"
+          ? t("Ignored · Keychron", "Пропущен · Keychron")
           : pad.mapping !== "standard"
-            ? "Пропущен · нестандартная раскладка"
+            ? t("Ignored · nonstandard layout", "Пропущен · нестандартная раскладка")
             : pad.buttons.length < 16
-              ? "Пропущен · нужно минимум 16 кнопок"
+              ? t("Ignored · requires at least 16 buttons", "Пропущен · нужно минимум 16 кнопок")
               : pad === chosen
-                ? "Выбран"
-                : "Конфликт · несколько подходящих геймпадов";
+                ? t("Selected", "Выбран")
+                : t(
+                    "Conflict · multiple compatible controllers",
+                    "Конфликт · несколько подходящих геймпадов",
+                  );
         return {
           selected: pad === chosen,
           title: "#" + pad.index + " · " + shortDeviceName(pad),
           reason,
           info:
-            (pad.mapping === "standard" ? "standard" : "Другая раскладка") +
-            " · кнопок " +
+            (pad.mapping === "standard" ? "standard" : t("Other layout", "Другая раскладка")) +
+            t(" · buttons ", " · кнопок ") +
             pad.buttons.length +
-            (rumble(pad) ? " · есть вибрация" : " · без вибрации"),
+            (rumble(pad)
+              ? t(" · vibration available", " · есть вибрация")
+              : t(" · no vibration", " · без вибрации")),
         };
       });
       const hint = !chosen
         ? padIssue
         : !rumble(chosen)
-          ? "Вибрация недоступна в браузере"
+          ? t("Vibration is unavailable in this browser", "Вибрация недоступна в браузере")
           : !prefsControl.strength
-            ? "Вибрация выключена в разделе «Сеанс»"
+            ? t("Vibration is off in Session", "Вибрация выключена в разделе «Сеанс»")
             : "";
       const snapshot = JSON.stringify([rows, hint, prefsControl.strength]);
       if (snapshot !== deviceSnapshot) {
@@ -2200,19 +2476,19 @@
         test.disabled = !!hint;
         $("vibrationResult").textContent = !chosen
           ? ""
-          : hint || "Сила вибрации · " + prefsControl.strength + "%";
+          : hint || t("Vibration strength · ", "Сила вибрации · ") + prefsControl.strength + "%";
       }
       if (!chosen) return;
       const keys = pressedButtons(chosen.buttons);
       const labels = chooseLayout(choice, chosen.id).buttons;
       const text = keys.length
-        ? "Нажато · " + keys.map((i) => labels[i] || "№" + i).join(" + ")
-        : "Кнопки отпущены";
+        ? t("Pressed · ", "Нажато · ") + keys.map((i) => labels[i] || "№" + i).join(" + ")
+        : t("Buttons released", "Кнопки отпущены");
       if ($("deviceButtons").textContent !== text) $("deviceButtons").textContent = text;
     }
     function showTools(section, open) {
       if (open && (busy || active || $("panel").hidden)) return;
-      stop("Тест · отпустите кнопки геймпада");
+      stop(t("Test · release the controller buttons", "Тест · отпустите кнопки геймпада"));
       $(section).hidden = !open;
       $("view").hidden = $("panel").hidden = $("compact").hidden = $("collapse").hidden = open;
       main.classList.toggle(
@@ -2225,7 +2501,7 @@
     function displayStrength() {
       $("strengthValue").value = $("strength").valueAsNumber
         ? $("strength").value + "%"
-        : "Выключена";
+        : t("Off", "Выключена");
     }
     $("strength").oninput = displayStrength;
     click("session", () => {
@@ -2260,15 +2536,21 @@
         stop: $("vibStop").checked,
       };
       if (!reset && !validControls(next)) {
-        $("sessionError").textContent = "Укажите целое число от 0 до 999999999";
+        $("sessionError").textContent = t(
+          "Enter a whole number from 0 to 999999999",
+          "Укажите целое число от 0 до 999999999",
+        );
         return;
       }
       if (
         reset &&
         !confirm(
-          "Начать новый сеанс и обнулить счётчик во всех комнатах? Учтено " +
-            spent +
-            " ток. Это не отменяет платежи.",
+          t(
+            "Start a new session and reset the counter for all rooms? Counted ",
+            "Начать новый сеанс и обнулить счётчик во всех комнатах? Учтено ",
+          ) +
+            tokenCount(spent) +
+            t(". This will not reverse any payments.", " Это не отменяет платежи."),
         )
       )
         return;
@@ -2278,9 +2560,14 @@
       try {
         await session.exclusive(() => {
           if (disposed || ticket !== epoch || editor.hidden || !focused())
-            throw Error("Действие отменено");
+            throw Error(t("Action cancelled", "Действие отменено"));
           if (readSpend() !== spent || !sameControls())
-            throw Error("Сеанс изменился в другой вкладке. Откройте настройки заново.");
+            throw Error(
+              t(
+                "The session changed in another tab. Reopen settings.",
+                "Сеанс изменился в другой вкладке. Откройте настройки заново.",
+              ),
+            );
           if (reset) writeSpend(0);
           else saveConfig([[controlsKey, next, prefsControl]]);
         });
@@ -2312,7 +2599,7 @@
       refreshDiagnostics();
       if ($("testVibration").disabled) return;
       const ticket = ++vibrationCheck;
-      $("vibrationResult").textContent = "Проверка вибрации…";
+      $("vibrationResult").textContent = t("Testing vibration…", "Проверка вибрации…");
       let ok = false;
       try {
         ok = await vibrate(readPad(), "test");
@@ -2321,8 +2608,8 @@
       }
       if (ticket === vibrationCheck && !disposed)
         $("vibrationResult").textContent = ok
-          ? "Команда выполнена · проверьте отклик"
-          : "Браузер не подтвердил вибрацию";
+          ? t("Command completed · check the vibration", "Команда выполнена · проверьте отклик")
+          : t("The browser did not confirm vibration", "Браузер не подтвердил вибрацию");
     });
     function usable(allowCollapsed = false) {
       return (
@@ -2349,12 +2636,15 @@
     }
     if (demo || name === starter) {
       $("probe").hidden = $("arm").hidden = true;
-      $("safety").textContent = "Тренировка · отправка недоступна";
+      $("safety").textContent = t(
+        "Practice · live tips unavailable",
+        "Тренировка · отправка недоступна",
+      );
     }
     click("arm", async () => {
       if (demo || name === starter || !view.canArm()) return;
       $("updates").open = false;
-      if (live) return stop("Отправка выключена");
+      if (live) return stop(t("Live tips disabled", "Отправка выключена"));
       if (arming) return;
       arming = true;
       try {
@@ -2366,11 +2656,18 @@
           !receiver(name) ||
           all("#SplitModeTipCallout").length
         )
-          return status("Проверьте комнату и геймпад. Закройте форму Tip.");
+          return status(
+            t(
+              "Check the room and controller. Close the tip form.",
+              "Проверьте комнату и геймпад. Закройте форму Tip.",
+            ),
+          );
         snapshot = JSON.stringify(profile);
         refreshBudget();
         if (prefsControl.limit && spent >= prefsControl.limit)
-          return status("Лимит исчерпан · откройте «Сеанс»");
+          return status(
+            t("Session limit reached · open Session", "Лимит исчерпан · откройте «Сеанс»"),
+          );
         if (!unchanged()) return render();
         const ticket = epoch,
           key = padKey,
@@ -2380,21 +2677,28 @@
           try {
             balance();
           } catch (e) {
-            return status(e.message + " · отправка серий недоступна");
+            return status(
+              e.message + t(" · live sequences unavailable", " · отправка серий недоступна"),
+            );
           }
         }
         const limit = profile.limit
-          ? "Сразу до " + profile.limit + " ток. включительно."
-          : "Каждая сумма требует подтверждения.";
+          ? t("No confirmation for tips up to ", "Сразу до ") +
+            tokenCount(profile.limit) +
+            t(".", " включительно.")
+          : t("Every amount requires confirmation.", "Каждая сумма требует подтверждения.");
         if (
           !confirm(
-            "Включить реальные чаевые для " +
+            t("Enable real tips for ", "Включить реальные чаевые для ") +
               name +
               "?\n" +
               limit +
               "\n" +
               $("budget").textContent +
-              "\nДля серий учитывается общая сумма. В полном экране геймпад работает и при скрытой панели. Двойное нажатие стика выключит отправку. При смене вкладки отправка отключится.",
+              t(
+                "\nThe threshold applies to the full sequence total. In fullscreen the controller works even with the panel hidden. Double-click a stick to disable live tips. Switching tabs disables live tips.",
+                "\nДля серий учитывается общая сумма. В полном экране геймпад работает и при скрытой панели. Двойное нажатие стика выключит отправку. При смене вкладки отправка отключится.",
+              ),
           )
         )
           return;
@@ -2415,7 +2719,7 @@
             !padKey ||
             identity(readPad()) !== padKey
           )
-            return stop("Проверьте комнату и контроллер");
+            return stop(t("Check the room and controller", "Проверьте комнату и контроллер"));
           ++epoch;
           live = true;
           stoppedRun = false;
@@ -2423,9 +2727,9 @@
           machine.reset();
           lastFrame = performance.now();
           main.classList.add("live");
-          $("mode").textContent = "ТОКЕНЫ";
-          $("arm").textContent = "Выключить отправку";
-          status("Реальные чаевые · " + name);
+          $("mode").textContent = t("LIVE", "ТОКЕНЫ");
+          $("arm").textContent = t("Disable live tips", "Выключить отправку");
+          status(t("Live tips · ", "Реальные чаевые · ") + name);
           return true;
         });
       } catch (e) {
@@ -2437,7 +2741,7 @@
     function pauseSeries() {
       const run = active;
       if (!run) return;
-      if (run.sending) return stop("Шаг отменён до отправки");
+      if (run.sending) return stop(t("Step cancelled before sending", "Шаг отменён до отправки"));
       const now = performance.now();
       if (run.paused) {
         run.due = now + Math.max(500, run.left);
@@ -2446,12 +2750,16 @@
         run.paused = true;
         run.left = Math.max(0, run.due - now);
       }
-      $("freeze").textContent = run.paused ? "Продолжить" : "Пауза";
-      if (run.awaiting) status((run.paused ? "Пауза · " : "") + "Проверяем баланс");
+      $("freeze").textContent = run.paused ? t("Resume", "Продолжить") : t("Pause", "Пауза");
+      if (run.awaiting)
+        status(
+          (run.paused ? t("Paused · ", "Пауза · ") : "") +
+            t("Checking balance", "Проверяем баланс"),
+        );
     }
     click("freeze", pauseSeries);
     const halt = () => {
-      if (active) stop("Серия остановлена");
+      if (active) stop(t("Sequence stopped", "Серия остановлена"));
     };
     $("halt").addEventListener("pointerdown", (e) => {
       if (e.isTrusted) halt();
@@ -2468,7 +2776,10 @@
         return;
       }
       if (down.length === 1 && down[0] === run.held) {
-        if (performance.now() - run.heldSince > 2000) stop("Кнопка не отпущена · серия отменена");
+        if (performance.now() - run.heldSince > 2000)
+          stop(
+            t("Button not released · sequence cancelled", "Кнопка не отпущена · серия отменена"),
+          );
         return;
       }
       if (run.held === null && down.length === 1 && [4, 5].includes(down[0])) {
@@ -2477,7 +2788,7 @@
         pauseSeries();
         return;
       }
-      stop("Остановлено с геймпада");
+      stop(t("Stopped with the controller", "Остановлено с геймпада"));
     }
     async function play(tip, held) {
       const run = {
@@ -2501,10 +2812,10 @@
       $("run").hidden = false;
       $("progress").max = tip.steps.length;
       $("progress").value = 0;
-      $("freeze").textContent = "Пауза";
+      $("freeze").textContent = t("Pause", "Пауза");
       $("freeze").disabled = false;
       const guard = () => {
-        if (disposed || active !== run || epoch !== run.epoch) throw Error("Отмена");
+        if (disposed || active !== run || epoch !== run.epoch) throw Error(t("Cancel", "Отмена"));
         if (run.real) checkBudget();
         const pad = readPad();
         if (
@@ -2515,48 +2826,63 @@
           performance.now() - lastFrame > 300 ||
           (run.real && !receiver(name))
         )
-          throw Error("Проверьте вкладку, контроллер и настройки");
+          throw Error(
+            t(
+              "Check the tab, controller and settings",
+              "Проверьте вкладку, контроллер и настройки",
+            ),
+          );
         scanRun(run, pad);
-        if (active !== run) throw Error("Отмена");
+        if (active !== run) throw Error(t("Cancel", "Отмена"));
       };
       const showRun = (text) => {
-        status((run.real ? "" : "Тест · ") + tip.label + " · " + text);
+        status((run.real ? "" : t("Test · ", "Тест · ")) + tip.label + " · " + text);
         const summary =
-          "Шагов " +
+          t("Steps ", "Шагов ") +
           run.done +
           "/" +
           tip.steps.length +
           " · " +
           run.spent +
-          " из " +
-          tip.amount +
-          " ток." +
-          (run.real ? "" : " · без списаний");
+          t(" of ", " из ") +
+          tokenCount(tip.amount) +
+          (run.real ? "" : t(" · no charge", " · без списаний"));
         if ($("remaining").textContent !== summary) $("remaining").textContent = summary;
       };
       try {
         guard();
         let expected = run.real ? balance() : tip.amount;
-        if (expected < tip.amount) throw Error("Недостаточно токенов на всю серию");
+        if (expected < tip.amount)
+          throw Error(
+            t("Insufficient tokens for the full sequence", "Недостаточно токенов на всю серию"),
+          );
         for (const step of tip.steps) {
           // No queued timeouts. A paused, stalled or cancelled run cannot catch up.
           for (;;) {
             guard();
             const now = performance.now();
             if (!run.paused && run.held === null && now >= run.due) break;
-            if (run.paused) showRun("Пауза");
-            else if (run.held !== null) showRun("Отпустите кнопку");
-            else showRun(step.amount + " ток. через " + Math.ceil((run.due - now) / 1000) + " с");
+            if (run.paused) showRun(t("Pause", "Пауза"));
+            else if (run.held !== null) showRun(t("Release the button", "Отпустите кнопку"));
+            else
+              showRun(
+                tokenCount(step.amount) +
+                  t(" in ", " через ") +
+                  Math.ceil((run.due - now) / 1000) +
+                  t(" s", " с"),
+              );
             await pause(60);
           }
-          if (!usable()) throw Error("Активно поле ввода или диалог");
+          if (!usable())
+            throw Error(t("An input field or dialog is active", "Активно поле ввода или диалог"));
           const checkStep = () => {
             guard();
-            if (run.real && balance() !== expected) throw Error("Баланс изменился");
+            if (run.real && balance() !== expected)
+              throw Error(t("Balance changed", "Баланс изменился"));
           };
           run.sending = true;
           $("freeze").disabled = true;
-          showRun("Шаг " + (run.done + 1) + " · " + step.amount + " ток.");
+          showRun(t("Step ", "Шаг ") + (run.done + 1) + " · " + tokenCount(step.amount));
           if (run.real) {
             await useForm(step.amount, checkStep, () => {
               accountAttempt(step.amount);
@@ -2569,13 +2895,14 @@
           run.sending = false;
           $("freeze").disabled = false;
           if (run.real) {
-            showRun("Проверяем баланс");
+            showRun(t("Checking balance", "Проверяем баланс"));
             for (;;) {
               guard();
               const current = balance();
               if (current !== expected && current !== expected - step.amount)
-                throw Error("Неожиданное изменение баланса");
-              if (performance.now() - sentAt > 5000) throw Error("Нет подтверждения на странице");
+                throw Error(t("Unexpected balance change", "Неожиданное изменение баланса"));
+              if (performance.now() - sentAt > 5000)
+                throw Error(t("No confirmation from the site", "Нет подтверждения на странице"));
               if (current === expected - step.amount && !all("#SplitModeTipCallout").length) break;
               await pause(75);
             }
@@ -2589,10 +2916,12 @@
         main.classList.remove("running");
         $("run").hidden = true;
         reportAttempt(
-          (run.real ? "Изменение баланса совпало · " : "Тест завершён · ") + describe(tip),
+          (run.real
+            ? t("Balance change matched · ", "Изменение баланса совпало · ")
+            : t("Test complete · ", "Тест завершён · ")) + describe(tip),
         );
       } catch (e) {
-        if (active === run) stop("Стоп · " + e.message);
+        if (active === run) stop(t("Stopped · ", "Стоп · ") + e.message);
       } finally {
         busy = false;
         machine?.reset();
@@ -2611,7 +2940,13 @@
       }
       if (tip?.steps) return play(tip, held);
       if (!probe && !live)
-        return status("Тест · " + tip.amount + " ток. · " + tip.label + " · без списания");
+        return status(
+          t("Test · ", "Тест · ") +
+            tokenCount(tip.amount) +
+            " · " +
+            tip.label +
+            t(" · no charge", " · без списания"),
+        );
       if (probe) stop();
       busy = true;
       const startEpoch = epoch,
@@ -2627,7 +2962,12 @@
           !receiver(name) ||
           (!probe && (!live || !key || identity(current) !== key || stickPressed(current)))
         )
-          throw Error("Получатель, настройки или контроллер изменились");
+          throw Error(
+            t(
+              "Recipient, settings or controller changed",
+              "Получатель, настройки или контроллер изменились",
+            ),
+          );
       };
       try {
         await useForm(
@@ -2636,12 +2976,27 @@
           probe ? undefined : () => accountAttempt(tip.amount),
         );
         if (epoch !== startEpoch) return;
-        if (probe) status("Поля найдены. Без отправки. Закройте форму Tip.");
+        if (probe)
+          status(
+            t(
+              "Fields found. Nothing sent. Close the tip form.",
+              "Поля найдены. Без отправки. Закройте форму Tip.",
+            ),
+          );
         else {
-          reportAttempt("Нажата Send Tip · " + tip.amount + " ток. · проверьте результат на сайте");
+          reportAttempt(
+            t("Clicked Send Tip · ", "Нажата Send Tip · ") +
+              tokenCount(tip.amount) +
+              t(" · check the result on the site", " · проверьте результат на сайте"),
+          );
         }
       } catch (e) {
-        if (epoch === startEpoch) stop("Стоп · " + e.message + ". Проверьте форму на сайте.");
+        if (epoch === startEpoch)
+          stop(
+            t("Stopped · ", "Стоп · ") +
+              e.message +
+              t(". Check the form on the site.", ". Проверьте форму на сайте."),
+          );
       } finally {
         busy = false;
         machine?.reset();
@@ -2654,7 +3009,7 @@
         machine?.reset();
         return;
       }
-      stop("Тест · управление сброшено");
+      stop(t("Test · controls reset", "Тест · управление сброшено"));
     };
     const cancel = (e) => {
       if (e.key === "Escape") abort();
@@ -2727,7 +3082,8 @@
           abort();
         lastFrame = now;
         if (active && pad) scanRun(active, pad);
-        else if (busy && live && pad && stickPressed(pad)) stop("Стоп · проверьте форму и баланс");
+        else if (busy && live && pad && stickPressed(pad))
+          stop(t("Stopped · check the form and balance", "Стоп · проверьте форму и баланс"));
         const info = !pad
           ? padIssue
           : layout.title +
@@ -2735,7 +3091,7 @@
             (pad.buttons
               .map((b, i) => (b.pressed ? layout.buttons[i] || "№" + i : ""))
               .filter(Boolean)
-              .join(" + ") || "готов");
+              .join(" + ") || t("ready", "готов"));
         if ($("device").textContent !== info) $("device").textContent = info;
         const controlsAvailable = !busy && profile && view.canArm();
         $("arm").disabled = !live && (arming || !pad || !controlsAvailable);
@@ -2748,24 +3104,35 @@
         // and during the short cooldown immediately after a tip.
         if (!canToggle || (!live && (machine?.pending || !available))) gesture.reset();
         else if (gesture.step(now, pad.buttons)) {
-          if (view.hiddenPanel()) stop("Отправка выключена");
+          if (view.hiddenPanel()) stop(t("Live tips disabled", "Отправка выключена"));
           else view.collapse();
         }
         if (!machine || !available || main.classList.contains("mini")) machine?.reset();
         else if (!ready) {
           machine.reset();
-          if (live) stop("Тест · выйдите из поля ввода или диалога");
+          if (live)
+            stop(
+              t(
+                "Test · leave the input field or dialog",
+                "Тест · выйдите из поля ввода или диалога",
+              ),
+            );
           else if (focused() && pad.buttons.some((b) => b.pressed))
-            status("Выйдите из поля ввода или диалога");
+            status(t("Leave the input field or dialog", "Выйдите из поля ввода или диалога"));
         } else machine.step(now, pad.buttons);
         main.classList.toggle("attention", Boolean(machine?.pending || busy || now < cooldown));
       } catch {
-        stop("Нет доступа к Gamepad API или форме");
+        stop(t("Cannot access the Gamepad API or form", "Нет доступа к Gamepad API или форме"));
       }
       requestAnimationFrame(frame);
     }
     refreshLabels();
     render();
+    if (reopenSettings) {
+      view.settings(true);
+      selector.focus({ preventScroll: true });
+    }
+    if (importedCount !== undefined) showImported(importedCount);
     requestAnimationFrame(frame);
     return () => {
       disposed = true;
@@ -2776,14 +3143,18 @@
     };
   }
   let current, dispose;
+  // Rebuild from saved settings, with fresh input state and no live session.
+  function replacePanel(next, options) {
+    dispose?.();
+    current = next;
+    dispose = next ? mount(next, options) : null;
+  }
   function route() {
     const candidate = room();
     const next =
       candidate && (current === candidate || receiver(candidate)) ? candidate : undefined;
     if (next === current) return;
-    dispose?.();
-    current = next;
-    dispose = next ? mount(next) : null;
+    replacePanel(next);
   }
   route();
   setInterval(route, 400);
