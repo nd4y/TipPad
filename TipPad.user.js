@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.7.0
+// @version      1.8.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Одиночные чаевые и настраиваемые серии для любой руки. При запуске включён тест.
@@ -138,7 +138,14 @@
   }
 
   // Only a clean press and release selects a slot. A held control cannot re-arm.
-  function controller(profile, onTip, show, switchMode, getLayout = () => layouts.both) {
+  function controller(
+    profile,
+    onTip,
+    show,
+    switchMode,
+    getLayout = () => layouts.both,
+    feedback = () => {},
+  ) {
     const left = [13, 15, 14, 12],
       right = [0, 1, 2, 3];
     const other = [4, 5, 6, 7];
@@ -161,6 +168,7 @@
       const tip = pending;
       const held = phase === "hold" ? button : null;
       reset();
+      if (held !== null) feedback("confirm");
       onTip(tip, held);
     }
     function step(now, buttons) {
@@ -240,6 +248,7 @@
         since = now;
         deadline = now + 7000;
         phase = "clear";
+        feedback("request");
       }
       const prompt = (msg) =>
         show(describe(pending) + " · " + msg, Math.ceil((deadline - now) / 1000));
@@ -349,6 +358,16 @@
     fullscreen: false,
   };
   const configLimit = 1024 * 1024;
+  const defaultControls = { limit: 0, strength: 0, request: true, confirm: true, stop: true };
+  const validControls = (p) =>
+    p &&
+    Number.isInteger(p.limit) &&
+    p.limit >= 0 &&
+    p.limit <= 999999999 &&
+    Number.isInteger(p.strength) &&
+    p.strength >= 0 &&
+    p.strength <= 100 &&
+    ["request", "confirm", "stop"].every((k) => typeof p[k] === "boolean");
 
   // TipPad/1 uses two-space block maps and lists. Quoted scalars use YAML's
   // JSON-compatible escapes. No object constructors, aliases, tags or includes.
@@ -432,10 +451,14 @@
         names.join(", "),
       );
     }
-    fields(data, ["format", "layout", "panel", "profiles"]);
-    const { layout, panel } = data;
+    fields(data, ["format", "layout", "panel", "profiles", "controls"]);
+    const { layout, panel, controls } = data;
     check(data.format === "TipPad/1", "формат TipPad/1");
     if (layout !== undefined) check(["auto", "xbox", "ps"].includes(layout), "раскладка");
+    if (controls !== undefined) {
+      fields(controls, Object.keys(defaultControls));
+      check(validControls(controls), "лимит и вибрация");
+    }
     if (panel !== undefined) {
       fields(panel, Object.keys(defaultView));
       check(
@@ -471,10 +494,10 @@
       check(valid(profile), room + " · порог, суммы или серии");
       profiles.set(room, profile);
     }
-    return { profiles, layout, panel };
+    return { profiles, layout, panel, ...(controls !== undefined ? { controls } : {}) };
   }
 
-  function writeConfig({ profiles, layout, panel }) {
+  function writeConfig({ profiles, layout, panel, controls }) {
     const lines = ['format: "TipPad/1"'];
     const quote = (value) =>
       JSON.stringify(value).replace(
@@ -482,6 +505,11 @@
         (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
       );
     if (layout !== undefined) lines.push("layout: " + quote(layout));
+    if (controls !== undefined) {
+      lines.push("controls:");
+      for (const k of Object.keys(defaultControls))
+        lines.push("  " + k + ": " + quote(controls[k]));
+    }
     if (panel !== undefined) {
       lines.push("panel:");
       const settings = { fullscreen: false, ...panel };
@@ -661,13 +689,80 @@
       )
         throw Error("Ввод прерван или сумма не принята");
       guard();
-      attempted = true;
       onAttempt?.();
+      attempted = true;
       send.click(); // Never retry, even if no acknowledgement is visible.
     } finally {
       for (const type of events) window.removeEventListener(type, interrupt, true);
       if (!attempted && !edited && field.isConnected && field.value === value) setValue("");
     }
+  }
+
+  const controlsKey = "controls.v1",
+    spendKey = "sessionSpend.v1",
+    ownerKey = "sessionOwner.v1";
+  function loadControls() {
+    const prefs = GM_getValue(controlsKey, defaultControls);
+    if (!validControls(prefs)) throw Error("Проверьте настройки сеанса");
+    return prefs;
+  }
+  function readSpend() {
+    const n = GM_getValue(spendKey, 0);
+    if (!Number.isSafeInteger(n) || n < 0) throw Error("Повреждён счётчик сеанса");
+    return n;
+  }
+  function writeSpend(n) {
+    if (!Number.isSafeInteger(n) || n < 0) throw Error("Проверьте сумму сеанса");
+    GM_setValue(spendKey, n);
+    if (readSpend() !== n) throw Error("Не удалось сохранить счётчик");
+  }
+  const occupied = "Управление занято в другой вкладке";
+  // Web Locks serialize tabs on this origin. A short lease in userscript
+  // storage also detects another host sharing this installation. Only the
+  // owner may extend or clear its claim. No room or controller ID is stored.
+  function sessionLock() {
+    let held;
+    function claim(id) {
+      GM_setValue(ownerKey, { id, until: Date.now() + 12000 });
+    }
+    function verify(id) {
+      const lease = GM_getValue(ownerKey, null);
+      if (!lease || lease.id !== id || !(lease.until > Date.now())) throw Error(occupied);
+      return lease;
+    }
+    function check() {
+      if (!held) throw Error("Управление отключено");
+      const lease = verify(held.id);
+      if (lease.until - Date.now() < 6000) {
+        claim(held.id);
+        verify(held.id);
+      }
+    }
+    function release() {
+      held?.end();
+      held = null;
+    }
+    async function exclusive(action) {
+      if (demo) return action();
+      if (!navigator.locks?.request) throw Error("Браузер не поддерживает блокировку вкладок");
+      await navigator.locks.request("TipPad.session.v1", { ifAvailable: true }, async (lock) => {
+        if (!lock || GM_getValue(ownerKey, null)?.until > Date.now()) throw Error(occupied);
+        const id = crypto.randomUUID();
+        try {
+          claim(id);
+          // Allow remote updates to propagate before checking ownership.
+          await pause(85);
+          verify(id);
+          if (action() === true)
+            await new Promise((end) => {
+              held = { id, end };
+            });
+        } finally {
+          if (GM_getValue(ownerKey, null)?.id === id) GM_setValue(ownerKey, null);
+        }
+      });
+    }
+    return { check, release, exclusive };
   }
 
   // Store fractions of the space left around the panel, so corners stay pinned
@@ -993,6 +1088,31 @@
         #view,#collapse{width:32px;height:32px;display:grid;place-items:center;padding:0}
         #view[aria-expanded=true],#corners button[aria-pressed=true]{
           background:#3b2c54;color:#efdfff;border-color:#ae85ff}
+        main:has(#diagnostics:not([hidden]),#sessionEditor:not([hidden])){opacity:1}
+        #diagnostics,#sessionEditor{margin-top:14px}
+        #diagnostics h3,#sessionEditor h3{font-size:16px;flex:1;margin:0}
+        #diagnostics .row button,#sessionEditor .row button{flex:none}
+        #budget,#meter{margin:10px 0 6px;font-size:13px;font-variant-numeric:tabular-nums;color:#98ecd5}
+        #meter{background:#163430;padding:10px;border-radius:10px;margin-bottom:12px}
+        #budget.exhausted,#sessionError{color:#ffbe9c}
+        #sessionEditor label{display:flex;align-items:center;gap:8px;margin:8px 0}
+        #sessionLimit{width:118px;margin-left:auto}
+        #strengthValue{margin-left:auto;color:#98ecd5;font-variant-numeric:tabular-nums}
+        #sessionEditor input{accent-color:#b590ff}
+        #strength{display:block;cursor:pointer;width:100%;padding:0;margin:0;height:24px}
+        #sessionEditor input[type=checkbox]{height:17px;width:17px;margin:0}
+        #sessionEditor fieldset{padding:0;margin:14px 0;border:0;border-top:1px solid #464456}
+        #saveSession{background:#633aa5;border-color:#946ad7}
+        #deviceList{display:grid;gap:7px;padding:0;margin:12px 0;list-style:none}
+        #deviceList li,#deviceButtons{padding:10px;background:#252435;border:1px solid #3a394e;border-radius:10px}
+        #deviceList li.selected{background:#152f2d;border-color:#337263}
+        #deviceList span,#deviceList small{display:block;margin-top:3px}
+        #deviceList span{font-size:13px;color:#e6c3a8}
+        #deviceList .selected span,#deviceButtons{color:#94ead1}
+        #deviceButtons{font-weight:600}
+        #deviceIssue{color:#ffcfaf}
+        #testVibration{width:100%;margin-top:4px}
+        #vibrationResult{margin-bottom:0}
         #appearance{margin-top:15px}
         #appearance label{display:flex;align-items:center;justify-content:space-between;font-weight:600}
         #appearance output{font-variant-numeric:tabular-nums;color:#a2f5df}
@@ -1084,7 +1204,7 @@
         #store{background:#633aa5;border-color:#946ad7}
         #halt{color:#ffe6dc;background:#782c20;border-color:#e58461}
         #progress{width:100%;height:8px;accent-color:#ae85ff}
-        .running #panel>:not(#status,#run,#layouts){display:none}
+        .running #panel>:not(#status,#run,#layouts,#budget){display:none}
         .compact #seriesHelp,.compact #patterns,.compact #singleHelp{display:none}
         .compact #tabs button{font-size:12px;padding:4px 6px}
         #collapse{font-size:20px}
@@ -1119,6 +1239,34 @@
           </button>
           <button id="compact" aria-label="Переключить компактный вид">Мини</button>
           <button id="collapse" title="Выключить и свернуть" aria-label="Свернуть или развернуть">−</button></header>
+        <section id="sessionEditor" hidden aria-labelledby="sessionTitle">
+          <div class="row"><h3 id="sessionTitle">Сеанс</h3><button id="resetSession">Новый сеанс</button></div>
+          <div id="meter" role="status"></div>
+          <label for="sessionLimit">Лимит в токенах<input type="number" min="0" max="999999999" step="1" required id="sessionLimit"></label>
+          <p>0 - без лимита. Счётчик общий для всех комнат. Учитываем попытки отправки, даже если сайт не ответил.</p>
+          <fieldset>
+            <label for="strength"><strong>Вибрация</strong><output id="strengthValue" for="strength"></output></label>
+            <input type="range" min="0" max="100" step="1" id="strength">
+            <label><input type="checkbox" id="vibRequest">Нужно подтверждение</label>
+            <label><input type="checkbox" id="vibConfirm">Жест принят</label>
+            <label><input type="checkbox" id="vibStop">Отправка выключена</label>
+            <p>Проверить отклик можно в разделе «Геймпады».</p>
+          </fieldset>
+          <div id="sessionError" role="alert"></div>
+          <div class="actions"><button id="closeSession">Отмена</button><button id="saveSession">Сохранить</button></div>
+        </section>
+        <section id="diagnostics" hidden aria-labelledby="deviceTitle">
+          <div class="row">
+            <h3 id="deviceTitle">Диагностика геймпада</h3>
+            <button id="doneDiagnostics">Назад</button>
+          </div>
+          <p>Проверка без чаевых. Нажмите кнопку, чтобы браузер увидел геймпад.</p>
+          <ul id="deviceList" aria-label="Устройства в браузере"></ul>
+          <p id="deviceIssue" role="status" hidden></p>
+          <p id="deviceButtons" hidden></p>
+          <button id="testVibration" disabled>Проверить вибрацию</button>
+          <p id="vibrationResult" role="status"></p>
+        </section>
         <section id="appearance" hidden aria-label="Вид панели">
           <label for="scale">Масштаб <output id="scaleValue" for="scale"></output></label>
           <input id="scale" type="range" min="70" max="130" step="5">
@@ -1149,6 +1297,7 @@
             <button id="seriesTab" aria-pressed="false">Серии</button>
           </div>
           <div id="status" role="status" aria-live="polite"></div>
+          <div id="budget"></div>
           <div id="run" hidden>
             <progress id="progress" aria-label="Выполнено шагов" max="1" value="0"></progress>
             <p id="remaining"></p>
@@ -1162,7 +1311,7 @@
           <p id="singleHelp"></p>
           <p id="switchHelp"></p>
           <p id="panelHelp"></p>
-          <div class="actions" id="options"><button id="settings">Профили</button><button id="transfer">Импорт / экспорт</button><button id="probe">Проверка формы</button></div>
+          <div class="actions" id="options"><button id="session">Сеанс</button><button id="devices">Геймпады</button><button id="settings">Профили</button><button id="transfer">Импорт / экспорт</button><button id="probe">Проверка формы</button></div>
           <div class="actions"><button id="arm">Включить отправку</button></div>
           <p id="safety">В тесте списаний нет. Esc отменяет выбор. Смена вкладки выключает отправку.</p>
           <details id="updates" hidden>
@@ -1209,7 +1358,7 @@
         </div>
         <p>Выберите файл TipPad до 1 МиБ. Сверьте суммы перед импортом. Остальные комнаты сохранятся.</p>
         <div id="preview" role="region" aria-label="Предпросмотр импорта" tabindex="0"></div>
-        <label id="replaceRow" hidden><input type="checkbox" id="replaceYaml"> Разрешить замену изменённых профилей</label>
+        <label id="replaceRow" hidden><input type="checkbox" id="replaceYaml"> Разрешить замену профилей или повышение лимита сеанса</label>
         <p id="transferError" role="alert"></p>
         <div class="actions"><button id="closeYaml">Закрыть</button><button id="applyYaml" disabled>Импортировать</button></div>
       </dialog>`;
@@ -1234,6 +1383,50 @@
       });
     }
     const storage = "roomProfiles.v1";
+    const session = sessionLock();
+    let prefsControl = defaultControls,
+      spent = 0,
+      arming = false,
+      nextRefresh = 0;
+    function drawBudget() {
+      const { limit } = prefsControl;
+      const info =
+        "Учтено " +
+        spent +
+        " ток. · " +
+        (limit ? "Осталось " + Math.max(0, limit - spent) + " из " + limit : "Без лимита");
+      if ($("budget").textContent !== info) $("budget").textContent = info;
+      $("budget").classList.toggle("exhausted", !!limit && spent >= limit);
+      if ($("meter").textContent !== info) $("meter").textContent = info;
+    }
+    function refreshBudget() {
+      prefsControl = loadControls();
+      spent = readSpend();
+      drawBudget();
+    }
+    function checkBudget(amount = 0) {
+      session.check();
+      if (!live || readSpend() !== spent || !unchanged())
+        throw Error("Изменились настройки или счётчик сеанса");
+      if (amount && prefsControl.limit && spent + amount > prefsControl.limit)
+        throw Error(
+          "Превышен лимит сеанса · осталось " + Math.max(0, prefsControl.limit - spent) + " ток.",
+        );
+    }
+    // Reserve immediately before the click. A missing receipt cannot establish
+    // that an attempt was free, so only a manual reset clears the total.
+    function accountAttempt(amount) {
+      checkBudget(amount);
+      writeSpend(spent + amount);
+      spent += amount;
+      drawBudget();
+    }
+    function reportAttempt(message) {
+      if (live && prefsControl.limit && spent >= prefsControl.limit)
+        stop("Лимит исчерпан · отправка выключена. " + message);
+      else status(message);
+      cooldown = performance.now() + 800;
+    }
     const layoutKey = "buttonLayout.v1";
     let choice = preference(GM_getValue(layoutKey, "auto"));
     let layout = chooseLayout(choice);
@@ -1279,7 +1472,14 @@
       const text = message + (sec ? " · " + sec + " с" : "");
       if ($("status").textContent !== text) $("status").textContent = text;
       if (!main.hidden || !document.fullscreenElement) return;
-      const heading = (live ? "ТОКЕНЫ" : "ТЕСТ") + " · " + name + (series ? " · СЕРИИ" : "");
+      const heading =
+        (live ? "ТОКЕНЫ" : "ТЕСТ") +
+        " · " +
+        name +
+        (series ? " · СЕРИИ" : "") +
+        (live && prefsControl.limit
+          ? " · осталось " + Math.max(0, prefsControl.limit - spent)
+          : "");
       if ($("noticeMode").textContent !== heading) $("noticeMode").textContent = heading;
       if ($("noticeText").textContent !== text) $("noticeText").textContent = text;
       notice.classList.toggle("live", live);
@@ -1288,7 +1488,12 @@
     }
     function stop(message, keepLive = false) {
       ++epoch;
+      const wasLive = live;
       live = live && keepLive === true;
+      if (wasLive && !live) {
+        session.release();
+        signal("stop");
+      }
       gesture.reset();
       machine?.reset();
       if (active) {
@@ -1370,7 +1575,7 @@
       // Stopping a run moves the panel. Apply the choice before the pointer leaves the button.
       const applyChoice = (e) => {
         if (!e.isTrusted || disposed || room() !== name) return;
-        if (!stoppedRun || live || active) stop("Тест · отпустите кнопки геймпада");
+        if (!stoppedRun || live || arming || active) stop("Тест · отпустите кнопки геймпада");
         else machine?.reset();
         choice = preference(button.dataset.layout);
         layout = chooseLayout(choice, readPad()?.id);
@@ -1390,6 +1595,7 @@
     }
     function selectMode(next) {
       if (!profile || busy || active) return;
+      if (arming && !live) stop("Включение отменено");
       series = next;
       stoppedRun = false;
       $("singleTab").setAttribute("aria-pressed", String(!series));
@@ -1403,6 +1609,7 @@
         status,
         () => selectMode(!series),
         () => layout,
+        signal,
       );
       $("patterns").replaceChildren();
       plans?.forEach((tip, i) => {
@@ -1664,7 +1871,8 @@
       $,
       () => {
         gesture.reset();
-        if (live || active || busy || machine?.pending) stop("Тест · управление сброшено");
+        if (live || arming || active || busy || machine?.pending)
+          stop("Тест · управление сброшено");
         else machine?.reset();
       },
       click,
@@ -1684,6 +1892,7 @@
     function snapshotConfig() {
       return {
         profiles: load(),
+        controls: loadControls(),
         layout: preference(GM_getValue(layoutKey, "auto")),
         panel: GM_getValue("panelView.v1", view.current()),
       };
@@ -1733,6 +1942,17 @@
         const before = snapshotConfig();
         const preview = [];
         let replace = false;
+        if (incoming.controls) {
+          const { limit, strength } = incoming.controls;
+          if (before.controls.limit && (!limit || limit > before.controls.limit)) replace = true;
+          preview.push(
+            "Лимит сеанса · " +
+              (limit ? limit + " ток." : "без ограничения") +
+              "\nВибрация · " +
+              strength +
+              "%\nСчётчик сеанса сохранится",
+          );
+        }
         if (incoming.layout)
           preview.push(
             "Раскладка · " + { auto: "Авто", xbox: "Xbox", ps: "PlayStation" }[incoming.layout],
@@ -1784,28 +2004,43 @@
       $("applyYaml").disabled =
         !pendingImport || (pendingImport.replace && !$("replaceYaml").checked);
     };
-    click("applyYaml", () => {
+    click("applyYaml", async () => {
       if (!config.open || !pendingImport || (pendingImport.replace && !$("replaceYaml").checked))
         return;
       stop();
       const { incoming, before } = pendingImport;
+      const id = importId;
       try {
-        if (writeConfig(snapshotConfig()) !== writeConfig(before))
-          throw Error("Настройки изменились в другой вкладке. Выберите файл заново.");
-        const updates = [];
-        if (incoming.layout) updates.push([layoutKey, incoming.layout, before.layout]);
-        if (incoming.panel) updates.push(["panelView.v1", incoming.panel, before.panel]);
-        const merged = new Map(before.profiles);
-        for (const [key, p] of incoming.profiles) merged.set(key, p);
-        // A merge must still fit into a single restorable backup.
-        configFile({
-          profiles: merged,
-          panel: incoming.panel ?? before.panel,
-          layout: incoming.layout ?? before.layout,
+        await session.exclusive(() => {
+          if (
+            disposed ||
+            room() !== name ||
+            !config.open ||
+            id !== importId ||
+            (pendingImport.replace && !$("replaceYaml").checked)
+          )
+            throw Error("Импорт отменён");
+          if (writeConfig(snapshotConfig()) !== writeConfig(before))
+            throw Error("Настройки изменились в другой вкладке. Выберите файл заново.");
+          const updates = [];
+          if (incoming.controls) updates.push([controlsKey, incoming.controls, before.controls]);
+          if (incoming.layout) updates.push([layoutKey, incoming.layout, before.layout]);
+          if (incoming.panel) updates.push(["panelView.v1", incoming.panel, before.panel]);
+          const merged = new Map(before.profiles);
+          for (const [key, p] of incoming.profiles) merged.set(key, p);
+          // A merge must still fit into a single restorable backup.
+          configFile({
+            profiles: merged,
+            controls: incoming.controls ?? before.controls,
+            panel: incoming.panel ?? before.panel,
+            layout: incoming.layout ?? before.layout,
+          });
+          updates.push([storage, [...merged], [...before.profiles]]);
+          saveConfig(updates);
         });
-        updates.push([storage, [...merged], [...before.profiles]]);
-        saveConfig(updates);
+        refreshBudget();
       } catch (e) {
+        if (id !== importId || !config.open) return;
         resetImport();
         $("transferError").textContent = e.message;
         return;
@@ -1827,8 +2062,8 @@
     const keychron = /keychron|\b(?:vendor\s*:\s*|vid[_:=\s]+)(?:0x)?3434\b|^3434[-:][\da-f]{4}\b/i;
     const compatible = (p) =>
       p.mapping === "standard" && p.buttons.length >= 16 && !keychron.test(p.id);
-    function readPad() {
-      const connected = [...navigator.getGamepads()].filter((p) => p?.connected);
+    const connectedPads = () => [...navigator.getGamepads()].filter((p) => p?.connected);
+    function readPad(connected = connectedPads()) {
       const pads = connected.filter(compatible);
       if (pads.length === 1) return pads[0];
       if (pads.length > 1) padIssue = "Оставьте подключённым один совместимый геймпад";
@@ -1839,12 +2074,264 @@
       return null;
     }
     const identity = (pad) => pad && JSON.stringify([pad.index, pad.id, pad.buttons.length]);
+    function signal(event) {
+      try {
+        const pad = readPad();
+        if (pad && identity(pad) === padKey) void vibrate(pad, event);
+      } catch {
+        // Input may become unavailable before an optional signal.
+      }
+    }
+    // Feedback is optional. A blocked, unplugged or unsupported actuator must
+    // never delay a controller action or change its outcome.
+    function rumble(pad) {
+      try {
+        const motor = pad.vibrationActuator;
+        if (
+          typeof motor?.playEffect === "function" &&
+          (!motor.effects?.length || motor.effects.includes("dual-rumble"))
+        ) {
+          return (strength, duration) =>
+            motor.playEffect("dual-rumble", {
+              duration,
+              startDelay: 0,
+              weakMagnitude: strength,
+              strongMagnitude: strength * 0.7,
+            });
+        }
+        const pulse = typeof motor?.pulse === "function" ? motor : pad.hapticActuators?.[0];
+        if (typeof pulse?.pulse === "function")
+          return (strength, duration) => pulse.pulse(strength, duration);
+      } catch {
+        // Some browsers block access to the vibration API.
+      }
+      return null;
+    }
+    const effects = { request: [85, 0.6], confirm: [145, 1], stop: [260, 0.8], test: [180, 1] };
+    async function vibrate(pad, event) {
+      try {
+        if (!pad?.connected || !compatible(pad) || !whole(prefsControl.strength, 100)) return false;
+        if (event !== "test" && prefsControl[event] !== true) return false;
+        const play = rumble(pad);
+        if (!play) return false;
+        const [duration, factor] = effects[event];
+        const result = await play((prefsControl.strength / 100) * factor, duration);
+        return result === "complete" || result === true;
+      } catch {
+        return false;
+      }
+    }
+
+    function shortDeviceName(pad) {
+      if (keychron.test(pad.id))
+        return /keychron link/i.test(pad.id) ? "Keychron Link" : "Keychron";
+      // Omit the hardware suffix, serial-like strings and directional controls.
+      const title = (pad.id || "")
+        .replace(/^(?:[\da-f]{4}[-:]){2}/i, "")
+        .split(/\(|\b(?:vid|pid|serial|vendor|product)[:=_\s]/i)[0]
+        .replace(/(?:[\da-f]{2}[:-]){5}[\da-f]{2}|\b[\da-f]{10,}\b/gi, "")
+        .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "")
+        .trim();
+      return title.length > 48 ? title.slice(0, 47) + "…" : title || "Контроллер";
+    }
+    let deviceSnapshot = "",
+      vibrationCheck = 0;
+    function refreshDiagnostics() {
+      const test = $("testVibration");
+      let devices = [],
+        chosen = null;
+      try {
+        devices = connectedPads();
+        chosen = readPad(devices);
+      } catch {
+        padIssue = "Браузер не предоставил доступ к геймпадам";
+      }
+      const rows = devices.map((pad) => {
+        const reason = keychron.test(pad.id)
+          ? "Пропущен · Keychron"
+          : pad.mapping !== "standard"
+            ? "Пропущен · нестандартная раскладка"
+            : pad.buttons.length < 16
+              ? "Пропущен · нужно минимум 16 кнопок"
+              : pad === chosen
+                ? "Выбран"
+                : "Конфликт · несколько подходящих геймпадов";
+        return {
+          selected: pad === chosen,
+          title: "#" + pad.index + " · " + shortDeviceName(pad),
+          reason,
+          info:
+            (pad.mapping === "standard" ? "standard" : "Другая раскладка") +
+            " · кнопок " +
+            pad.buttons.length +
+            (rumble(pad) ? " · есть вибрация" : " · без вибрации"),
+        };
+      });
+      const hint = !chosen
+        ? padIssue
+        : !rumble(chosen)
+          ? "Вибрация недоступна в браузере"
+          : !prefsControl.strength
+            ? "Вибрация выключена в разделе «Сеанс»"
+            : "";
+      const snapshot = JSON.stringify([rows, hint, prefsControl.strength]);
+      if (snapshot !== deviceSnapshot) {
+        deviceSnapshot = snapshot;
+        ++vibrationCheck;
+        const list = $("deviceList");
+        list.replaceChildren();
+        for (const row of rows) {
+          const li = document.createElement("li");
+          if (row.selected) li.className = "selected";
+          for (const [tag, text] of [
+            ["b", row.title],
+            ["span", row.reason],
+            ["small", row.info],
+          ]) {
+            const element = document.createElement(tag);
+            element.textContent = text;
+            li.append(element);
+          }
+          list.append(li);
+        }
+        $("deviceIssue").hidden = !!chosen;
+        $("deviceIssue").textContent = chosen ? "" : hint;
+        $("deviceButtons").hidden = !chosen;
+        test.disabled = !!hint;
+        $("vibrationResult").textContent = !chosen
+          ? ""
+          : hint || "Сила вибрации · " + prefsControl.strength + "%";
+      }
+      if (!chosen) return;
+      const keys = pressedButtons(chosen.buttons);
+      const labels = chooseLayout(choice, chosen.id).buttons;
+      const text = keys.length
+        ? "Нажато · " + keys.map((i) => labels[i] || "№" + i).join(" + ")
+        : "Кнопки отпущены";
+      if ($("deviceButtons").textContent !== text) $("deviceButtons").textContent = text;
+    }
+    function showTools(section, open) {
+      if (open && (busy || active || $("panel").hidden)) return;
+      stop("Тест · отпустите кнопки геймпада");
+      $(section).hidden = !open;
+      $("view").hidden = $("panel").hidden = $("compact").hidden = $("collapse").hidden = open;
+      main.classList.toggle(
+        "compact",
+        !open && $("compact").getAttribute("aria-pressed") === "true",
+      );
+      main.scrollTop = 0;
+      return true;
+    }
+    function displayStrength() {
+      $("strengthValue").value = $("strength").valueAsNumber
+        ? $("strength").value + "%"
+        : "Выключена";
+    }
+    $("strength").oninput = displayStrength;
+    click("session", () => {
+      if (!showTools("sessionEditor", true)) return;
+      $("sessionError").textContent = "";
+      try {
+        refreshBudget();
+        $("sessionLimit").value = prefsControl.limit;
+        $("strength").value = prefsControl.strength;
+        displayStrength();
+        $("vibRequest").checked = prefsControl.request;
+        $("vibConfirm").checked = prefsControl.confirm;
+        $("vibStop").checked = prefsControl.stop;
+        $("sessionLimit").focus({ preventScroll: true });
+      } catch (e) {
+        $("sessionError").textContent = e.message;
+      }
+    });
+    function closeSession() {
+      showTools("sessionEditor", false);
+      $("session").focus({ preventScroll: true });
+    }
+    click("closeSession", closeSession);
+    async function editSession(reset) {
+      const editor = $("sessionEditor");
+      if (editor.hidden || live || busy || $("saveSession").disabled) return;
+      const next = {
+        limit: $("sessionLimit").valueAsNumber,
+        strength: $("strength").valueAsNumber,
+        request: $("vibRequest").checked,
+        confirm: $("vibConfirm").checked,
+        stop: $("vibStop").checked,
+      };
+      if (!reset && !validControls(next)) {
+        $("sessionError").textContent = "Укажите целое число от 0 до 999999999";
+        return;
+      }
+      if (
+        reset &&
+        !confirm(
+          "Начать новый сеанс и обнулить счётчик во всех комнатах? Учтено " +
+            spent +
+            " ток. Это не отменяет платежи.",
+        )
+      )
+        return;
+      const ticket = epoch;
+      $("sessionError").textContent = "";
+      $("saveSession").disabled = $("resetSession").disabled = true;
+      try {
+        await session.exclusive(() => {
+          if (disposed || ticket !== epoch || editor.hidden || !focused())
+            throw Error("Действие отменено");
+          if (readSpend() !== spent || !sameControls())
+            throw Error("Сеанс изменился в другой вкладке. Откройте настройки заново.");
+          if (reset) writeSpend(0);
+          else saveConfig([[controlsKey, next, prefsControl]]);
+        });
+        refreshBudget();
+        if (!reset) closeSession();
+      } catch (e) {
+        $("sessionError").textContent = e.message;
+      } finally {
+        $("saveSession").disabled = $("resetSession").disabled = false;
+      }
+    }
+    click("saveSession", () => editSession(false));
+    click("resetSession", () => editSession(true));
+    function setDiagnostics(open) {
+      if (!showTools("diagnostics", open)) return;
+      if (open) refreshDiagnostics();
+      else {
+        ++vibrationCheck;
+        deviceSnapshot = "";
+        $("deviceList").replaceChildren();
+        $("deviceButtons").textContent = "";
+      }
+      $(open ? "doneDiagnostics" : "devices").focus({ preventScroll: true });
+    }
+    click("devices", () => setDiagnostics(true));
+    click("doneDiagnostics", () => setDiagnostics(false));
+    click("testVibration", async () => {
+      if ($("diagnostics").hidden || live || busy || !focused()) return;
+      refreshDiagnostics();
+      if ($("testVibration").disabled) return;
+      const ticket = ++vibrationCheck;
+      $("vibrationResult").textContent = "Проверка вибрации…";
+      let ok = false;
+      try {
+        ok = await vibrate(readPad(), "test");
+      } catch {
+        // Access can be revoked between the diagnostic read and the click.
+      }
+      if (ticket === vibrationCheck && !disposed)
+        $("vibrationResult").textContent = ok
+          ? "Команда выполнена · проверьте отклик"
+          : "Браузер не подтвердил вибрацию";
+    });
     function usable(allowCollapsed = false) {
       return (
         focused() &&
         $("editor").hidden &&
         $("designer").hidden &&
         $("appearance").hidden &&
+        $("diagnostics").hidden &&
+        $("sessionEditor").hidden &&
         !$("config").open &&
         !main.classList.contains("dragging") &&
         (allowCollapsed || !main.classList.contains("mini")) &&
@@ -1854,66 +2341,98 @@
         )
       );
     }
+    function sameControls() {
+      return JSON.stringify(prefsControl) === JSON.stringify(loadControls());
+    }
     function unchanged() {
-      return snapshot === JSON.stringify(load().get(name));
+      return sameControls() && snapshot === JSON.stringify(load().get(name));
     }
     if (demo || name === starter) {
       $("probe").hidden = $("arm").hidden = true;
       $("safety").textContent = "Тренировка · отправка недоступна";
     }
-    click("arm", () => {
+    click("arm", async () => {
       if (demo || name === starter || !view.canArm()) return;
       $("updates").open = false;
       if (live) return stop("Отправка выключена");
-      if (
-        busy ||
-        !machine ||
-        !padKey ||
-        !focused() ||
-        !receiver(name) ||
-        all("#SplitModeTipCallout").length
-      )
-        return status("Проверьте комнату и геймпад. Закройте форму Tip.");
-      snapshot = JSON.stringify(profile);
-      if (!unchanged()) return render();
-      if (series) {
-        try {
-          balance();
-        } catch (e) {
-          return status(e.message + " · отправка серий недоступна");
-        }
-      }
-      const limit = profile.limit
-        ? "Сразу до " + profile.limit + " ток. включительно."
-        : "Каждая сумма требует подтверждения.";
-      if (
-        !confirm(
-          "Включить реальные чаевые для " +
-            name +
-            "?\n" +
-            limit +
-            "\nДля серий учитывается общая сумма. В полном экране геймпад работает и при скрытой панели. Двойное нажатие стика выключит отправку. При смене вкладки отправка отключится.",
+      if (arming) return;
+      arming = true;
+      try {
+        if (
+          busy ||
+          !machine ||
+          !padKey ||
+          !focused() ||
+          !receiver(name) ||
+          all("#SplitModeTipCallout").length
         )
-      )
-        return;
-      if (
-        !view.canArm() ||
-        !focused() ||
-        !receiver(name) ||
-        !padKey ||
-        identity(readPad()) !== padKey
-      )
-        return stop("Проверьте комнату и контроллер");
-      ++epoch;
-      live = true;
-      stoppedRun = false;
-      gesture.reset();
-      machine.reset();
-      lastFrame = performance.now();
-      main.classList.add("live");
-      $("mode").textContent = "ТОКЕНЫ";
-      $("arm").textContent = "Выключить отправку";
-      status("Реальные чаевые · " + name);
+          return status("Проверьте комнату и геймпад. Закройте форму Tip.");
+        snapshot = JSON.stringify(profile);
+        refreshBudget();
+        if (prefsControl.limit && spent >= prefsControl.limit)
+          return status("Лимит исчерпан · откройте «Сеанс»");
+        if (!unchanged()) return render();
+        const ticket = epoch,
+          key = padKey,
+          total = spent,
+          settings = prefsControl;
+        if (series) {
+          try {
+            balance();
+          } catch (e) {
+            return status(e.message + " · отправка серий недоступна");
+          }
+        }
+        const limit = profile.limit
+          ? "Сразу до " + profile.limit + " ток. включительно."
+          : "Каждая сумма требует подтверждения.";
+        if (
+          !confirm(
+            "Включить реальные чаевые для " +
+              name +
+              "?\n" +
+              limit +
+              "\n" +
+              $("budget").textContent +
+              "\nДля серий учитывается общая сумма. В полном экране геймпад работает и при скрытой панели. Двойное нажатие стика выключит отправку. При смене вкладки отправка отключится.",
+          )
+        )
+          return;
+        await session.exclusive(() => {
+          if (
+            disposed ||
+            ticket !== epoch ||
+            busy ||
+            padKey !== key ||
+            !machine ||
+            !view.canArm() ||
+            !usable() ||
+            !unchanged() ||
+            readSpend() !== total ||
+            JSON.stringify(settings) !== JSON.stringify(prefsControl) ||
+            all("#SplitModeTipCallout").length ||
+            !receiver(name) ||
+            !padKey ||
+            identity(readPad()) !== padKey
+          )
+            return stop("Проверьте комнату и контроллер");
+          ++epoch;
+          live = true;
+          stoppedRun = false;
+          gesture.reset();
+          machine.reset();
+          lastFrame = performance.now();
+          main.classList.add("live");
+          $("mode").textContent = "ТОКЕНЫ";
+          $("arm").textContent = "Выключить отправку";
+          status("Реальные чаевые · " + name);
+          return true;
+        });
+      } catch (e) {
+        if (!disposed) stop(e.message);
+      } finally {
+        arming = false;
+      }
     });
     function pauseSeries() {
       const run = active;
@@ -1986,6 +2505,7 @@
       $("freeze").disabled = false;
       const guard = () => {
         if (disposed || active !== run || epoch !== run.epoch) throw Error("Отмена");
+        if (run.real) checkBudget();
         const pad = readPad();
         if (
           !focused() ||
@@ -1993,7 +2513,7 @@
           !pad ||
           identity(pad) !== run.key ||
           performance.now() - lastFrame > 300 ||
-          (run.real && (!receiver(name) || !unchanged()))
+          (run.real && !receiver(name))
         )
           throw Error("Проверьте вкладку, контроллер и настройки");
         scanRun(run, pad);
@@ -2039,6 +2559,7 @@
           showRun("Шаг " + (run.done + 1) + " · " + step.amount + " ток.");
           if (run.real) {
             await useForm(step.amount, checkStep, () => {
+              accountAttempt(step.amount);
               run.awaiting = true;
             });
             guard();
@@ -2067,8 +2588,9 @@
         active = null;
         main.classList.remove("running");
         $("run").hidden = true;
-        status((run.real ? "Изменение баланса совпало · " : "Тест завершён · ") + describe(tip));
-        cooldown = performance.now() + 800;
+        reportAttempt(
+          (run.real ? "Изменение баланса совпало · " : "Тест завершён · ") + describe(tip),
+        );
       } catch (e) {
         if (active === run) stop("Стоп · " + e.message);
       } finally {
@@ -2080,6 +2602,13 @@
       const probe = tip === null;
       if (busy || !focused()) return;
       stoppedRun = false;
+      if (live && !probe) {
+        try {
+          checkBudget(tip.amount);
+        } catch (e) {
+          return stop(e.message);
+        }
+      }
       if (tip?.steps) return play(tip, held);
       if (!probe && !live)
         return status("Тест · " + tip.amount + " ток. · " + tip.label + " · без списания");
@@ -2089,24 +2618,27 @@
         key = padKey;
       const guard = () => {
         const current = probe ? null : readPad();
+        if (!probe) checkBudget(tip.amount);
         if (
           disposed ||
           epoch !== startEpoch ||
           !focused() ||
           performance.now() - lastFrame > 300 ||
           !receiver(name) ||
-          (!probe &&
-            (!live || !key || identity(current) !== key || stickPressed(current) || !unchanged()))
+          (!probe && (!live || !key || identity(current) !== key || stickPressed(current)))
         )
           throw Error("Получатель, настройки или контроллер изменились");
       };
       try {
-        await useForm(probe ? null : tip.amount, guard);
+        await useForm(
+          probe ? null : tip.amount,
+          guard,
+          probe ? undefined : () => accountAttempt(tip.amount),
+        );
         if (epoch !== startEpoch) return;
         if (probe) status("Поля найдены. Без отправки. Закройте форму Tip.");
         else {
-          status("Нажата Send Tip · " + tip.amount + " ток. · проверьте результат на сайте");
-          cooldown = performance.now() + 800;
+          reportAttempt("Нажата Send Tip · " + tip.amount + " ток. · проверьте результат на сайте");
         }
       } catch (e) {
         if (epoch === startEpoch) stop("Стоп · " + e.message + ". Проверьте форму на сайте.");
@@ -2118,7 +2650,7 @@
     click("probe", () => submit(null));
     const abort = () => {
       gesture.reset();
-      if (stoppedRun && !active && !live) {
+      if (stoppedRun && !active && !live && !arming) {
         machine?.reset();
         return;
       }
@@ -2162,6 +2694,17 @@
         transitioned = false;
         if (!notice.hidden && now >= noticeUntil && !busy && !machine?.pending)
           notice.hidden = true;
+        if (now >= nextRefresh) {
+          nextRefresh = now + 500;
+          try {
+            if (live) checkBudget();
+            else if (!arming && $("sessionEditor").hidden) refreshBudget();
+          } catch (e) {
+            stop(e.message);
+            $("budget").textContent = e.message;
+          }
+        }
+        if (!$("diagnostics").hidden) refreshDiagnostics();
         const pad = readPad();
         const current = identity(pad);
         if (current !== padKey) {
@@ -2195,9 +2738,9 @@
               .join(" + ") || "готов");
         if ($("device").textContent !== info) $("device").textContent = info;
         const controlsAvailable = !busy && profile && view.canArm();
-        $("arm").disabled = !live && (!pad || !controlsAvailable);
+        $("arm").disabled = !live && (arming || !pad || !controlsAvailable);
         $("probe").disabled = live || !controlsAvailable;
-        const canRead = pad && !busy && !active;
+        const canRead = pad && !busy && !active && (!arming || live);
         const available = canRead && now >= cooldown;
         const canToggle = canRead && usable(true);
         const ready = available && canToggle;

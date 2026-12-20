@@ -361,6 +361,9 @@ async function browserTest() {
         "roomProfiles.v1": "saved",
         "buttonLayout.v1": "labels",
         "panelView.v1": "panelView",
+        "controls.v1": "prefsControl",
+        "sessionSpend.v1": "spent",
+        "sessionOwner.v1": "owner",
       };
       window.GM_getValue = (k, d) => structuredClone(window[fields[k]] ?? d);
       window.GM_setValue = (k, v) => {
@@ -391,6 +394,7 @@ async function browserTest() {
         const primary = Array.from({ length: window.pads }, () => ({
           id: window.padId,
           connected: true,
+          vibrationActuator: window.motor,
           mapping: window.mapping,
           buttons: Array.from({ length: window.buttonCount }, (_, i) => ({
             pressed: down.includes(i),
@@ -416,7 +420,11 @@ async function browserTest() {
     };
     const arm = async () => {
       await page.click("#arm");
-      await key([], 270);
+      await page
+        .locator("#mode")
+        .filter({ hasText: "ТОКЕНЫ" })
+        .waitFor({ state: "attached", timeout: 3000 });
+      await key([], 230);
       assert.equal(await page.innerText("#mode"), "ТОКЕНЫ", await status());
     };
     const tap = async (i = 0) => {
@@ -462,6 +470,7 @@ async function browserTest() {
     );
     assert.deepEqual(await sent(), []);
     await page.click("#updates summary");
+    await devicesBrowser({ page, key, tap, arm, sent, openFixture, shot });
     await fullscreenBrowser({ page, key, arm, tap, sent, openFixture, shot });
     await panelBrowser({ page, key, arm, tap, sent, openFixture });
     await layoutBrowser({ page, key, tap, arm, sent, status, shot });
@@ -645,6 +654,153 @@ async function gestureWithoutProfile({ page, key, sent, openFixture }) {
   assert.equal(await page.evaluate(() => window.panelView.collapsed), false);
   assert(await page.isDisabled("#arm"));
   assert.deepEqual(await sent(), []);
+}
+
+async function devicesBrowser({ page, key, tap, arm, sent, openFixture, shot }) {
+  const initial = await page.evaluate(() => ({ saved, labels: window.labels }));
+  const effects = () => page.evaluate(() => window.effects);
+  const result = (hasText) =>
+    page.locator("#vibrationResult").filter({ hasText }).waitFor({ timeout: 2000 });
+  const save = async () => {
+    await page.click("#saveSession");
+    await page.locator("#sessionEditor").waitFor({ state: "hidden", timeout: 2000 });
+  };
+  await page.evaluate((id) => {
+    window.padId = id;
+    window.beforePads = [
+      {
+        id: "Keychron Link",
+        connected: true,
+        mapping: "standard",
+        buttons: Array(17).fill({ pressed: false, value: 0 }),
+      },
+    ];
+    window.effects = [];
+    window.motor = {
+      effects: ["dual-rumble"],
+      async playEffect(type, options) {
+        window.effects.push({ type, ...options });
+        if (window.muted) throw Error("Motor unavailable");
+        return "complete";
+      },
+    };
+  }, xboxId);
+  await key([], 250);
+  await page.click("#devices");
+  assert(await page.isHidden("#panel"));
+  assert(await page.isDisabled("#testVibration"));
+  await result("Вибрация выключена в разделе «Сеанс»");
+  await page.click("#doneDiagnostics");
+  await page.click("#session");
+  assert.equal(await page.inputValue("#strength"), "0");
+  assert.equal(await page.inputValue("#sessionLimit"), "0");
+  await page.fill("#sessionLimit", "300");
+  await page.locator("#strength").evaluate((el) => {
+    el.value = "60";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await save();
+  const settings = { limit: 300, strength: 60, request: true, confirm: true, stop: true };
+  assert.deepEqual(await page.evaluate(() => window.prefsControl), settings);
+  await page.click("#session");
+  assert.equal(await page.inputValue("#strength"), "60");
+  assert.equal(await page.inputValue("#sessionLimit"), "300");
+  await shot("session");
+  await page.fill("#sessionLimit", "50");
+  await page.click("#closeSession");
+  assert.deepEqual(await page.evaluate(() => window.prefsControl), settings);
+
+  await page.click("#devices");
+  assert.equal(await page.locator("#deviceList li").count(), 2);
+  assert.match(await page.innerText("#deviceList"), /Пропущен · Keychron/);
+  const selected = await page.innerText("#deviceList .selected");
+  assert.match(selected, /#1 · Xbox/);
+  assert.match(selected, /standard · кнопок 17 · есть вибрация/);
+  assert.doesNotMatch(selected, /Vendor|045e|0b00/);
+  await key([0, 5]);
+  assert.match(await page.innerText("#deviceButtons"), /Нажато · A \+ RB/);
+  await shot("devices");
+  await key([]);
+  assert.equal(await page.innerText("#deviceButtons"), "Кнопки отпущены");
+  assert.deepEqual(await effects(), []);
+  await page.click("#testVibration");
+  await result("Команда выполнена");
+  assert.deepEqual(await effects(), [
+    {
+      type: "dual-rumble",
+      duration: 180,
+      startDelay: 0,
+      weakMagnitude: 0.6,
+      strongMagnitude: 0.42,
+    },
+  ]);
+  await page.evaluate(() => (window.muted = true));
+  await page.click("#testVibration");
+  await result("Браузер не подтвердил вибрацию");
+  await page.evaluate(() => (window.pads = 2));
+  await page
+    .locator("#deviceIssue")
+    .filter({ hasText: /один совместимый/ })
+    .waitFor({ timeout: 2000 });
+  assert.equal(await page.locator("#deviceList .selected").count(), 0);
+  assert(await page.isDisabled("#testVibration"));
+  await page.evaluate(() => {
+    window.pads = 1;
+    window.afterPads = [
+      { id: "<img> Serial: ABC9876543", connected: true, mapping: "", buttons: [] },
+    ];
+    window.motor.effects = ["unsupported"];
+  });
+  await result("Вибрация недоступна в браузере");
+  assert(await page.isDisabled("#testVibration"));
+  assert.match(await page.innerText("#deviceList"), /<img>/);
+  assert.doesNotMatch(await page.innerText("#deviceList"), /ABC9876543/);
+  assert.equal(await page.locator("#deviceList img").count(), 0);
+  assert.deepEqual(await sent(), []);
+
+  // An actuator failure must not interrupt controller input or trigger a retry.
+  await page.evaluate(() => {
+    window.motor.effects = ["dual-rumble"];
+    window.effects = [];
+    window.afterPads = [];
+  });
+  await page.click("#doneDiagnostics");
+  await arm();
+  await tap(2);
+  await key([5]);
+  await key([]);
+  await key([5], 1400);
+  await key([], 300);
+  assert.deepEqual(await sent(), ["20"]);
+  await page.click("#devices");
+  assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  assert.deepEqual(
+    (await effects()).map((e) => e.duration),
+    [85, 145, 260],
+  );
+  await tap(1);
+  assert.deepEqual(await sent(), ["20"]);
+  await page.click("#doneDiagnostics");
+  await page.click("#session");
+  for (const id of ["#vibRequest", "#vibConfirm", "#vibStop"]) await page.uncheck(id);
+  await save();
+  assert.deepEqual(await page.evaluate(() => window.prefsControl), {
+    ...settings,
+    request: false,
+    confirm: false,
+    stop: false,
+  });
+  await arm();
+  await tap(2);
+  await page.keyboard.press("Escape");
+  assert.equal((await effects()).length, 3);
+  assert.deepEqual(await sent(), ["20"]);
+  await openFixture(initial);
+  await key([], 250);
+  console.log(
+    "Session controls, gamepad diagnostics, configurable feedback and motor failure passed",
+  );
 }
 
 async function fullscreenBrowser({ page, key, arm, tap, sent, openFixture, shot }) {
@@ -1218,6 +1374,7 @@ async function layoutBrowser({ page, key, tap, arm, sent, status, shot }) {
 }
 
 async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
+  const initialSpend = await page.evaluate(() => window.spent ?? 0);
   page.setDefaultTimeout(4000);
   await page.evaluate(() => {
     history.pushState(null, "", "/sample_room/");
@@ -1254,7 +1411,11 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await key([], 300);
   assert(await page.isVisible("#seriesTab"), "holding the left stick must keep the panel open");
   assert.equal(await page.getAttribute("#seriesTab", "aria-pressed"), "true");
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ ...viewport, height: 1080 });
+  await page.locator("main").evaluate((el) => (el.scrollTop = 0));
   await shot("series");
+  await page.setViewportSize(viewport);
   assert.equal(await page.innerText(".card b"), "↓ ×");
   await page.locator(".card").nth(1).click();
   assert.match(await page.innerText("#patternKey"), /→ ○/);
@@ -1319,6 +1480,11 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await key([4]);
   await key([], 3100);
   assert.deepEqual(await sent(), ["2", "3", "4"]);
+  assert.equal(
+    await page.evaluate(() => window.spent),
+    initialSpend + 9,
+    "only attempted steps count",
+  );
   assert(await page.evaluate(() => times.every((t, i) => !i || t - times[i - 1] >= 1000)));
   await key([], 900);
   await tap(15);
@@ -1334,6 +1500,10 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await key([], 1300);
   assert.equal((await sent()).length, 4, "cancel between steps");
   assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  assert.equal(
+    await page.evaluate(() => window.spent),
+    initialSpend + (await sent()).reduce((sum, n) => sum + Number(n), 0),
+  );
   console.log("Pattern UI, dry run, scheduling, pause and pad stop passed");
   await page.evaluate(() => setBalance(8));
   await arm();
@@ -1388,6 +1558,18 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await key([], 250);
   assert.match(await status(), /проверьте последнее списание/);
+  // Esc must invalidate an in-flight authorisation even while the previous
+  // stopped run's warning is still displayed.
+  await page.locator("#arm").evaluate((button) => {
+    button.addEventListener(
+      "click",
+      () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+      { once: true },
+    );
+  });
+  await page.click("#arm");
+  await key([], 300);
+  assert.equal(await page.innerText("#mode"), "ТЕСТ", "cancel while acquiring the session lock");
   await page.evaluate(() => (window.behavior = "ok"));
   const previous = (await sent()).length;
   await arm();
@@ -1428,6 +1610,10 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   assert.equal(await page.innerText(".card b"), "↓ ×");
   await page.evaluate(() => setBalance("unknown"));
   await page.click("#arm");
+  await page
+    .locator("#status")
+    .filter({ hasText: "Баланс не определён" })
+    .waitFor({ timeout: 3000 });
   assert.match(await status(), /Баланс не определён/);
   assert.equal(await page.innerText("#mode"), "ТЕСТ");
   console.log("Balance checks, cancellation, changed settings, no retry and timeouts passed");

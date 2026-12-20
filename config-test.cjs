@@ -32,11 +32,13 @@ const profile = {
 profile.slots[0][1] = 'Тест: #1 "А" \\ путь 🌙';
 profile.slots[1][1] = "null";
 profile.slots[2][1] = "42";
-const config = { profiles: new Map([["sample_room", profile]]), layout: "ps", panel };
+const controls = { limit: 250, strength: 40, request: true, confirm: false, stop: true };
+const config = { profiles: new Map([["sample_room", profile]]), layout: "ps", panel, controls };
 const document = {
   format: "TipPad/1",
   layout: "ps",
   panel,
+  controls,
   profiles: [
     {
       room: "sample_room",
@@ -57,6 +59,7 @@ const stringify = (value) =>
 const exported = writeConfig(config);
 const legacy = structuredClone(document);
 delete legacy.panel.fullscreen;
+delete legacy.controls;
 assert.equal(readConfig(stringify(legacy)).panel.fullscreen, undefined);
 assert.equal(yaml.parse(writeConfig({ ...config, panel: legacy.panel })).panel.fullscreen, false);
 assert.deepEqual(yaml.parse(exported), document);
@@ -70,6 +73,7 @@ const partial = (profiles) => stringify({ format: document.format, profiles });
 const profilesOnly = readConfig(partial(document.profiles));
 assert.equal(profilesOnly.layout, undefined);
 assert.equal(profilesOnly.panel, undefined);
+assert.equal(profilesOnly.controls, undefined);
 assert.deepEqual(structuredClone(profilesOnly.profiles), config.profiles);
 
 for (const [reason, edit] of [
@@ -98,6 +102,13 @@ for (const [reason, edit] of [
   ["bad flag", (d) => (d.panel.collapsed = "false")],
   ["bad fullscreen flag", (d) => (d.panel.fullscreen = "false")],
   ["unknown panel field", (d) => (d.panel.armed = true)],
+  ["negative budget", (d) => (d.controls.limit = -1)],
+  ["fractional budget", (d) => (d.controls.limit = 0.5)],
+  ["oversize budget", (d) => (d.controls.limit = 1000000000)],
+  ["bad strength", (d) => (d.controls.strength = 101)],
+  ["bad vibration flag", (d) => (d.controls.request = "true")],
+  ["missing vibration flag", (d) => delete d.controls.confirm],
+  ["stored session", (d) => (d.controls.spent = 0)],
 ]) {
   const draft = structuredClone(document);
   edit(draft, draft.profiles[0]);
@@ -164,6 +175,7 @@ async function browserTest() {
         profiles: GM_getValue("roomProfiles.v1", []),
         layout: GM_getValue("buttonLayout.v1"),
         panel: GM_getValue("panelView.v1"),
+        controls: GM_getValue("controls.v1"),
       }));
       return { ...snapshot, profiles: new Map(snapshot.profiles) };
     };
@@ -193,6 +205,13 @@ async function browserTest() {
     await open();
     const original = await download();
     const demo = yaml.parse(original);
+    assert.deepEqual(demo.controls, {
+      limit: 0,
+      strength: 0,
+      request: true,
+      confirm: true,
+      stop: true,
+    });
     assert.deepEqual(
       demo.profiles.map((p) => p.room),
       ["demo_room"],
@@ -200,6 +219,10 @@ async function browserTest() {
     await select(original);
     await page.waitForSelector("#applyYaml:enabled");
     assert(await page.isHidden("#replaceYaml"), "identical demo profiles need no replacement");
+    if (process.env.TIPPAD_SHOTS)
+      await page
+        .locator("#config")
+        .screenshot({ path: path.join(process.env.TIPPAD_SHOTS, "transfer.png") });
     await select(exported);
     await page.waitForSelector("#applyYaml:enabled");
     assert.match(await page.textContent("#preview"), /sample_room/);
@@ -220,6 +243,13 @@ async function browserTest() {
     assert.deepEqual(added.profiles.get("sample_room"), profile);
     assert(added.profiles.has("demo_room"));
     assert.deepEqual(added.panel, panel);
+    assert.deepEqual(added.controls, controls);
+    await open();
+    await select(stringify({ ...document, controls: { ...controls, limit: 0 } }));
+    await page.waitForSelector("#replaceYaml");
+    assert(await page.isDisabled("#applyYaml"), "removing a limit requires review");
+    await page.click("#closeYaml");
+    assert.deepEqual((await state()).controls, controls);
     assert(await page.isChecked("#fullscreen"));
     await open();
     await select(stringify(legacy));
@@ -227,6 +257,7 @@ async function browserTest() {
     assert.match(await page.textContent("#preview"), /полноэкранном плеере · показывать/);
     await apply();
     assert.deepEqual((await state()).panel, panel, "old backups preserve fullscreen preference");
+    assert.deepEqual((await state()).controls, controls, "old backups preserve session settings");
     assert.equal(added.layout, "ps");
     assert.equal(await page.getAttribute('[data-layout="ps"]', "aria-pressed"), "true");
 
@@ -248,12 +279,13 @@ async function browserTest() {
     assert.deepEqual(merged.panel, panel);
     assert.equal(merged.layout, "ps");
 
-    // Fail after the final storage mutation so the rollback must restore all three keys.
+    // Fail after the final storage mutation so the rollback must restore all four keys.
     await open();
     await select(
       stringify({
         ...document,
         layout: "xbox",
+        controls: { ...controls, strength: 15 },
         panel: { ...panel, scale: 95 },
         profiles: [{ ...next, room: "third_room" }],
       }),
@@ -266,10 +298,12 @@ async function browserTest() {
     assert.deepEqual(restored.profiles, merged.profiles);
     assert.deepEqual(restored.layout, merged.layout);
     assert.deepEqual(restored.panel, merged.panel);
+    assert.deepEqual(restored.controls, merged.controls);
     assert(await page.isDisabled("#applyYaml"));
     const final = yaml.parse(await download());
     assert.equal(final.profiles.length, 3);
     assert.deepEqual(final.panel, panel);
+    assert.deepEqual(final.controls, controls);
     assert.equal(final.layout, "ps");
     assert.deepEqual(
       final.profiles.find((p) => p.room === "demo_room"),
