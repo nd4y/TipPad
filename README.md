@@ -19,7 +19,15 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 
 Reload the room. The interface is in Russian. Open **Профили** (Profiles), select **demo_room**, choose **Создать копию** (Duplicate), check the room name, edit the amounts and select **Сохранить** (Save). The example template cannot send tips.
 
-**ТЕСТ** is practice mode. **Включить отправку** enables real token spending after confirmation. The default direct limit is 15 tokens per action, including an entire sequence. Set it to 0 to confirm every action. There is no session spending cap. Outside fullscreen, press Esc to turn off live sending. Check the [guide](docs/en/guide.md) before enabling payments.
+**ТЕСТ** is practice mode. **Включить отправку** enables real token spending after confirmation. The default threshold for sending without confirmation is 15 tokens per action, including an entire sequence. Set the room threshold to 0 to confirm every action. Outside fullscreen, press Esc to turn off live sending. Check the [guide](docs/en/guide.md) before enabling payments.
+
+## Session controls
+
+In TipPad 1.8.0, open **Сеанс** (Session) to [set a token limit across all rooms](docs/en/guide.md#session-limit). The default session limit is **0** (unlimited). TipPad still adds up the amounts of all attempted tips until you confirm **Новый сеанс** (New session). Check your account for actual charges.
+
+In **Сеанс**, choose the vibration strength and events. Vibration is off by default. Open **Геймпады** (Controllers) to check which controller TipPad selected, see button presses and test vibration.
+
+Keep all rooms on the same host in the same browser profile. Only one of those tabs can send at a time. After switching tabs, enable sending again manually. Without Web Locks, the browser can only run **ТЕСТ**.
 
 ## Adjust the floating panel
 
@@ -29,13 +37,13 @@ Drag the dotted header to move the panel, or focus the header and use the arrow 
 
 The panel is hidden by default when the player goes fullscreen. To keep it visible, turn on **Показывать в полноэкранном плеере** (Show in fullscreen player) under **Вид панели**.
 
-**In TipPad 1.7.0 live sending can stay on even when the panel is hidden.** Enable it in the room before going fullscreen. Entering or leaving fullscreen keeps your sending mode and stops the current sequence. With the panel hidden, a short prompt shows the mode, amount and any confirmation request. To turn off live sending, double-click the same stick. The browser may intercept Esc. See [fullscreen controls](docs/en/guide.md#fullscreen-player).
+**Live sending can stay on even when the panel is hidden.** Enable it in the room before going fullscreen. Entering or leaving fullscreen keeps your sending mode and stops the current sequence. With the panel hidden, a short prompt shows the mode, amount and any confirmation request. To turn off live sending, double-click the same stick. The browser may intercept Esc. See [fullscreen controls](docs/en/guide.md#fullscreen-player).
 
 **Мини** (Compact) keeps the current sending mode. The minus button collapses the panel to a small, movable TipPad button. Press **+** to expand it. If you drag the panel, open **Вид панели** or collapse the panel, live sending turns off and stays off until you enable it again.
 
 ## Transfer settings
 
-In the full panel, select **Импорт / экспорт** (Import / export). Before importing, choose **Экспорт YAML** to back up all saved profiles, the controller layout and panel settings to a local file. Keep it private. It contains room names and amounts.
+In the full panel, select **Импорт / экспорт** (Import / export). Before importing, choose **Экспорт YAML** to back up all saved profiles, the controller layout, panel settings, session limit and vibration preferences to a local file. Keep it private. It contains room names and amounts. The current session total and tab lock stay out of the file.
 
 To [import settings](docs/en/guide.md#transfer-settings), choose **Выбрать YAML**, review the changes and approve any profile replacements before selecting **Импортировать**. Live sending stays off. Check **ТЕСТ** and the amounts, then reload other room tabs.
 
