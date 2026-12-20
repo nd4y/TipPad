@@ -382,12 +382,13 @@ async function browserTest() {
       };
       window.down = [];
       window.pads = 1;
+      window.beforePads = [];
+      window.afterPads = [];
       window.padId = "Xbox Elite Wireless Controller Series 2";
       window.mapping = "standard";
       window.buttonCount = 17;
-      navigator.getGamepads = () =>
-        Array.from({ length: window.pads }, () => ({
-          index: 0,
+      navigator.getGamepads = () => {
+        const primary = Array.from({ length: window.pads }, () => ({
           id: window.padId,
           connected: true,
           mapping: window.mapping,
@@ -396,6 +397,10 @@ async function browserTest() {
             value: +down.includes(i),
           })),
         }));
+        return [...window.beforePads, ...primary, ...window.afterPads].map(
+          (p, index) => p && { ...p, index },
+        );
+      };
     };
     const openFixture = async (storage = {}) => {
       await page.goto("https://fixture.invalid/sample_room/");
@@ -457,6 +462,7 @@ async function browserTest() {
     );
     assert.deepEqual(await sent(), []);
     await page.click("#updates summary");
+    await fullscreenBrowser({ page, key, arm, tap, sent, openFixture, shot });
     await panelBrowser({ page, key, arm, tap, sent, openFixture });
     await layoutBrowser({ page, key, tap, arm, sent, status, shot });
     await page.click("#settings");
@@ -641,6 +647,126 @@ async function gestureWithoutProfile({ page, key, sent, openFixture }) {
   assert.deepEqual(await sent(), []);
 }
 
+async function fullscreenBrowser({ page, key, arm, tap, sent, openFixture, shot }) {
+  const main = page.locator("main");
+  const initial = await page.evaluate(() => ({ saved, labels: window.labels }));
+  const enter = async (tag) => {
+    await page.evaluate(async (tag) => {
+      const player = document.createElement(tag);
+      document.body.append(player);
+      const ready = new Promise((done) =>
+        document.addEventListener("fullscreenchange", () => done(), { once: true }),
+      );
+      await player.requestFullscreen();
+      await ready;
+    }, tag);
+    assert.equal(await page.evaluate(() => document.fullscreenElement.localName), tag);
+    assert.equal(await page.textContent("#mode"), "ТЕСТ");
+  };
+  const exit = async () => {
+    await page.evaluate(async () => {
+      const ready = new Promise((done) =>
+        document.addEventListener("fullscreenchange", () => done(), { once: true }),
+      );
+      await document.exitFullscreen();
+      await ready;
+    });
+    await main.waitFor({ state: "visible", timeout: 3000 });
+    assert.equal(await page.textContent("#mode"), "ТЕСТ");
+  };
+  await arm();
+  await key([0]);
+  await enter("div");
+  assert(await main.isHidden());
+  await key([], 280);
+  await tap(0);
+  await doubleClickStick(key, 10);
+  assert.deepEqual(await sent(), []);
+  await exit();
+  assert(await page.isVisible("#grid"));
+  await page.click("#seriesTab");
+  await key([], 300);
+  await tap(0);
+  assert(await page.isVisible("#run"));
+  await enter("div");
+  await exit();
+  assert(await page.isHidden("#run"));
+  await page.click("#singleTab");
+  await page.click("#view");
+  assert(!(await page.isChecked("#fullscreen")));
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 520 });
+  assert(await main.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.focus("#fullscreen");
+  await page.keyboard.press("Space");
+  assert(await page.isChecked("#fullscreen"));
+  await page.keyboard.press("Space");
+  assert(!(await page.isChecked("#fullscreen")));
+  await page.setViewportSize(size);
+  await page.click('[data-corner="tr"]');
+  await page.locator("#opacity").evaluate((input) => {
+    input.value = "60";
+    input.dispatchEvent(new Event("change"));
+  });
+  await page.check("#fullscreen");
+  await shot("appearance");
+  const panelView = await page.evaluate(() => window.panelView);
+  assert.equal(panelView.fullscreen, true);
+  assert.equal(panelView.opacity, 60);
+  await openFixture({ ...initial, panelView });
+  for (const tag of ["div", "video"]) {
+    await arm();
+    await enter(tag);
+    if (tag === "video") {
+      // Native playback controls own pointer input. Keep practice controls
+      // available from the stick without covering them with a modal.
+      assert(await main.evaluate((el) => el.getRootNode().host.matches(":popover-open")));
+      assert(await page.isVisible("#fullscreenNote"));
+      await key([], 280);
+      assert(await page.isDisabled("#arm"));
+      await doubleClickStick(key, 11);
+      assert(await page.isVisible("main.mini"));
+      await doubleClickStick(key, 10);
+      assert(await page.isVisible("#grid"));
+      await exit();
+      assert.deepEqual(await sent(), []);
+      continue;
+    }
+    // Confirm that the fullscreen player does not intercept the controls.
+    assert(
+      await main.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return document.elementFromPoint(r.x + 20, r.y + 20) === el.getRootNode().host;
+      }),
+    );
+    await page.click("#compact", { timeout: 3000 });
+    await page.click("#compact");
+    await arm();
+    // The player's styles can hide an open popover without leaving fullscreen.
+    await main.evaluate((el) =>
+      el.getRootNode().host.style.setProperty("display", "none", "important"),
+    );
+    await key([], 250);
+    assert(await main.isHidden());
+    assert.equal(await page.textContent("#mode"), "ТЕСТ");
+    await main.evaluate((el) => el.getRootNode().host.style.removeProperty("display"));
+    await arm();
+    await exit();
+    assert.deepEqual(await sent(), []);
+  }
+  await enter("div");
+  await page.click("#view");
+  await page.uncheck("#fullscreen");
+  assert(await main.isHidden());
+  assert.equal(await page.evaluate(() => window.panelView.fullscreen), false);
+  await exit();
+  assert(await page.isVisible("#grid"));
+  assert.deepEqual(await sent(), []);
+  await openFixture(initial);
+  await key([], 300);
+  console.log("Fullscreen panel, native video, visibility, persistence and disarming passed");
+}
+
 async function panelBrowser({ page, key, arm, tap, sent, openFixture }) {
   const main = page.locator("main");
   const grip = page.locator("#grip");
@@ -746,6 +872,7 @@ async function panelBrowser({ page, key, arm, tap, sent, openFixture }) {
     opacity: 25,
     compact: true,
     collapsed: true,
+    fullscreen: false,
   });
   await openFixture(storage);
   await page.waitForSelector("main.mini", { timeout: 3000 });
@@ -773,6 +900,7 @@ async function panelBrowser({ page, key, arm, tap, sent, openFixture }) {
     opacity: 100,
     compact: false,
     collapsed: false,
+    fullscreen: false,
   });
   await corner("bl");
   assert(Math.abs((await box()).width - start.width) < 2);
@@ -836,6 +964,73 @@ async function updateBrowser(page) {
   console.log("Stable to Beta and back: channel links, practice mode and stored profile passed");
 }
 
+async function controllerSelection({ page, set, key, tap, arm, sent, status }) {
+  const extra = (id, mapping = "standard", count = 17) => ({
+    id,
+    connected: true,
+    mapping,
+    buttons: Array(count).fill({ pressed: false, value: 0 }),
+  });
+  const receiver = extra("Keychron Link");
+  const device = () => page.innerText("#device");
+  const blocked = async (reason) => {
+    assert(await page.isDisabled("#arm"));
+    assert.equal(await page.innerText("#mode"), "ТЕСТ");
+    assert.match(await device(), reason);
+    assert.deepEqual(await sent(), []);
+  };
+  await set({ pads: 0 });
+  await blocked(/Подключите геймпад/);
+  await set({ beforePads: [receiver] });
+  await blocked(/Keychron/);
+  await set({ pads: 1, padId: xboxId });
+  assert.match(await device(), /Xbox · готов/);
+  await tap(1);
+  assert.match(await status(), /Тест · 5/);
+  await arm();
+  await page.evaluate((gamepad) => {
+    for (const type of ["gamepadconnected", "gamepaddisconnected"]) {
+      window.dispatchEvent(Object.assign(new Event(type), { gamepad }));
+    }
+  }, receiver);
+  assert.equal(await page.innerText("#mode"), "ТОКЕНЫ");
+  await key([0]);
+  await set({ pads: 0 });
+  await blocked(/Keychron/);
+  await set({
+    pads: 1,
+    padId: psId,
+    beforePads: [],
+    afterPads: [
+      receiver,
+      extra("Joystick (Vendor: 3434 Product: D030)"),
+      extra("3434-d030-USB"),
+      extra("HID VID_3434&PID_D030"),
+      extra("Joystick", ""),
+      extra("Short", "standard", 15),
+      { ...extra(xboxId), connected: false },
+      null,
+    ],
+  });
+  assert.match(await device(), /PlayStation · готов/);
+  await arm();
+  await key([0]);
+  await set({ afterPads: [receiver, extra(xboxId)] });
+  await blocked(/один совместимый геймпад/);
+  await tap(1);
+  await blocked(/один совместимый геймпад/);
+  await set({ afterPads: [receiver], padId: xboxId });
+  assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  assert.equal(await page.isDisabled("#arm"), false);
+  await arm();
+  await key([0]);
+  await set({ padId: psId });
+  assert.equal(await page.innerText("#mode"), "ТЕСТ");
+  assert.deepEqual(await sent(), []);
+  await set({ afterPads: [], padId: xboxId });
+  console.log("Keychron, unsupported devices and controller loss, ambiguity and switch passed");
+}
+
 async function layoutBrowser({ page, key, tap, arm, sent, status, shot }) {
   const labels = () => page.locator("#grid b").allTextContents();
   const set = async (info) => {
@@ -847,6 +1042,7 @@ async function layoutBrowser({ page, key, tap, arm, sent, status, shot }) {
     assert.equal(await page.evaluate(() => window.labels), button);
     await key([], 250);
   };
+  await controllerSelection({ page, set, key, tap, arm, sent, status });
   assert.equal((await labels())[1], "↓ A");
   await page.click("#settings");
   const field = page.locator(".entry input[type=number]").first();
