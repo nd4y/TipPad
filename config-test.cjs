@@ -74,12 +74,20 @@ const profilesOnly = readConfig(partial(document.profiles));
 assert.equal(profilesOnly.layout, undefined);
 assert.equal(profilesOnly.panel, undefined);
 assert.equal(profilesOnly.controls, undefined);
+assert.equal(profilesOnly.language, undefined);
+for (const language of ["en", "ru"]) {
+  const file = writeConfig({ ...config, language });
+  assert.equal(readConfig(file).language, language);
+  assert.equal(yaml.parse(file).language, language);
+}
 assert.deepEqual(structuredClone(profilesOnly.profiles), config.profiles);
 
 for (const [reason, edit] of [
   ["missing header", (d) => delete d.format],
   ["unknown version", (d) => (d.format = "TipPad/2")],
   ["unknown layout", (d) => (d.layout = "other")],
+  ["unknown language", (d) => (d.language = "fr")],
+  ["invalid language", (d) => (d.language = true)],
   ["unexpected top-level field", (d) => (d.live = true)],
   ["duplicate room", (d, p) => d.profiles.push(structuredClone(p))],
   ["bad room", (_, p) => (p.room = "../bad")],
@@ -142,7 +150,7 @@ async function browserTest() {
     headless: true,
   });
   try {
-    const page = await browser.newPage({ viewport: { width: 1050, height: 850 } });
+    const page = await browser.newPage({ viewport: { width: 1050, height: 1100 } });
     page.setDefaultTimeout(4000);
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -157,6 +165,13 @@ async function browserTest() {
     });
     await page.goto(pathToFileURL(path.join(__dirname, "demo.html")).href);
     await page.waitForSelector("#transfer");
+    assert.equal(await page.innerText("#mode"), "TEST");
+    assert.equal(await page.locator("article:visible h1").innerText(), "Controller check");
+    await page.click("#view");
+    await page.locator("#language").press("ArrowDown");
+    await page.click("#doneView");
+    assert.equal(await page.innerText("#mode"), "ТЕСТ");
+    assert.equal(await page.locator("article:visible h1").innerText(), "Проверка геймпада");
     await page.evaluate(() => {
       window.writes = [];
       const save = window.GM_setValue;
@@ -172,6 +187,7 @@ async function browserTest() {
     const state = async () => {
       const snapshot = await page.evaluate(() => ({
         writes: window.writes,
+        language: GM_getValue("language.v1"),
         profiles: GM_getValue("roomProfiles.v1", []),
         layout: GM_getValue("buttonLayout.v1"),
         panel: GM_getValue("panelView.v1"),
@@ -205,6 +221,7 @@ async function browserTest() {
     await open();
     const original = await download();
     const demo = yaml.parse(original);
+    assert.equal(demo.language, "ru");
     assert.deepEqual(demo.controls, {
       limit: 0,
       strength: 0,
@@ -279,12 +296,13 @@ async function browserTest() {
     assert.deepEqual(merged.panel, panel);
     assert.equal(merged.layout, "ps");
 
-    // Fail after the final storage mutation so the rollback must restore all four keys.
+    // Fail after the final storage mutation so rollback must restore all five keys.
     await open();
     await select(
       stringify({
         ...document,
         layout: "xbox",
+        language: "en",
         controls: { ...controls, strength: 15 },
         panel: { ...panel, scale: 95 },
         profiles: [{ ...next, room: "third_room" }],
@@ -299,11 +317,14 @@ async function browserTest() {
     assert.deepEqual(restored.layout, merged.layout);
     assert.deepEqual(restored.panel, merged.panel);
     assert.deepEqual(restored.controls, merged.controls);
+    assert.equal(restored.language, "ru");
+    assert.equal(await page.locator("article:visible h1").innerText(), "Проверка геймпада");
     assert(await page.isDisabled("#applyYaml"));
     const final = yaml.parse(await download());
     assert.equal(final.profiles.length, 3);
     assert.deepEqual(final.panel, panel);
     assert.deepEqual(final.controls, controls);
+    assert.equal(final.language, "ru");
     assert.equal(final.layout, "ps");
     assert.deepEqual(
       final.profiles.find((p) => p.room === "demo_room"),

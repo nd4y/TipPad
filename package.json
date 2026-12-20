@@ -1,6 +1,6 @@
 {
   "name": "tippad",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "description": "One-handed gamepad controls and local practice for Chaturbate tips",
   "engines": {
@@ -8,10 +8,10 @@
   },
   "scripts": {
     "version": "node channel.cjs",
-    "format": "prettier --config .standards/format.json --write TipPad.user.js demo.html channel.cjs test.cjs config-test.cjs session-test.cjs package.json .repo-policy.json \"*.md\" \"docs/**/*.md\" \".github/workflows/*.yml\"",
-    "check": "node --check TipPad.user.js && node --check test.cjs && node --check config-test.cjs && node --check session-test.cjs && node channel.cjs --check && node .standards/check.mjs structure",
+    "format": "prettier --config .standards/format.json --write TipPad.user.js demo.html channel.cjs test.cjs config-test.cjs session-test.cjs locale-test.cjs package.json .repo-policy.json \"*.md\" \"docs/**/*.md\" \".github/workflows/*.yml\"",
+    "check": "node --check TipPad.user.js && node --check test.cjs && node --check config-test.cjs && node --check session-test.cjs && node --check locale-test.cjs && node channel.cjs --check && node .standards/check.mjs structure",
     "test": "node test.cjs && node config-test.cjs",
-    "test:browser": "node config-test.cjs --browser && node session-test.cjs && node test.cjs --browser"
+    "test:browser": "node config-test.cjs --browser && node locale-test.cjs && node session-test.cjs && node test.cjs --browser"
   },
   "devDependencies": {
     "playwright": "1.61.1",

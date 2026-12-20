@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta
     http-equiv="Content-Security-Policy"
     content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"
   />
-  <title>TipPad · проверка геймпада</title>
+  <title>TipPad · Controller check</title>
   <style>
     body {
       margin: 0;
@@ -43,7 +43,32 @@
       }
     }
   </style>
-  <article>
+  <article lang="en">
+    <b>TipPad / Offline practice</b>
+    <h1>Controller check</h1>
+    <p>This page works offline. It cannot send tips. Reloading resets your practice settings.</p>
+    <p>Press any button, release it and wait a second. Check the buttons your browser detects.</p>
+    <p>
+      Check the labels in Auto mode. If the controller is not recognized, select Xbox or
+      PlayStation. Press ↓ with your left hand or A (Xbox) or × (PlayStation) with your right hand.
+      You should see 2 tokens.
+    </p>
+    <p>
+      <strong>Try a confirmation.</strong> Press and release ←, X on Xbox or □ on PlayStation. When
+      prompted, tap LB or RB (L1 or R1), release it, then hold the same button for one second.
+    </p>
+    <p>
+      <strong>Try a sequence.</strong> Hold either stick down for 0.8 seconds and release it. Press
+      ↓ or the bottom face button (A or ×) for three tips of 2 tokens each. LB or RB (L1 or R1)
+      pauses and resumes. Any other button stops the sequence.
+    </p>
+    <p>
+      Click a sequence to edit it. Try <strong>2@1;5@2;10</strong> and check that the total is 17
+      tokens.
+    </p>
+    <p>Practice profile <span data-testid="roomSubject-roomName">demo_room</span></p>
+  </article>
+  <article lang="ru" hidden>
     <b>TipPad / Локальная тренировка</b>
     <h1>Проверка геймпада</h1>
     <p>
@@ -80,6 +105,13 @@
     }
     function GM_setValue(key, value) {
       data.set(key, structuredClone(value));
+      if (key === "language.v1") {
+        for (const article of document.querySelectorAll("article")) {
+          article.hidden = article.lang !== value;
+          if (!article.hidden)
+            document.title = "TipPad · " + article.querySelector("h1").textContent;
+        }
+      }
     }
   </script>
   <script src="TipPad.user.js"></script>
