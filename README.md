@@ -9,7 +9,7 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 ## Try it without spending
 
 1. Save [demo.html](demo.html) and [TipPad.user.js](TipPad.user.js) in the same folder. Open the HTML file in a desktop browser. The demo has no payment controls.
-2. Connect one compatible controller. TipPad 1.6.0 ignores Keychron receivers and unsupported devices. Focus the page, press a button and release it. Check the labels in **Авто** (Auto). Select **Xbox** or **PlayStation** if needed.
+2. Connect one compatible controller. TipPad ignores Keychron receivers and unsupported devices. Focus the page, press a button and release it. Check the labels in **Авто** (Auto). Select **Xbox** or **PlayStation** if needed.
 3. In **ТЕСТ** (Practice), tap ↓, A or × to preview 2 tokens. Try each hand separately.
 4. Click and hold either stick (LS/RS or L3/R3) for 0.8 seconds. Release it and tap ↓, A or ×. The first sequence simulates three tips of 2. Tap LB/RB or L1/R1 to pause or resume. Another button stops the sequence.
 
@@ -19,15 +19,17 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 
 Reload the room. The interface is in Russian. Open **Профили** (Profiles), select **demo_room**, choose **Создать копию** (Duplicate), check the room name, edit the amounts and select **Сохранить** (Save). The example template cannot send tips.
 
-**ТЕСТ** is practice mode. **Включить отправку** enables real token spending after confirmation. The default direct limit is 15 tokens per action, including an entire sequence. Set it to 0 to confirm every action. There is no session spending cap. Press Esc to disarm. Check the [guide](docs/en/guide.md) before enabling payments.
+**ТЕСТ** is practice mode. **Включить отправку** enables real token spending after confirmation. The default direct limit is 15 tokens per action, including an entire sequence. Set it to 0 to confirm every action. There is no session spending cap. Outside fullscreen, press Esc to turn off live sending. Check the [guide](docs/en/guide.md) before enabling payments.
 
 ## Adjust the floating panel
 
-**Double-click either stick** (LS or RS, L3 or R3) to collapse or expand the panel, even without a room profile. Press and release the same stick twice. Holding it for 0.8 seconds switches between single tips and sequences.
+**Double-click either stick** (LS or RS, L3 or R3) to collapse or expand the visible panel, even without a room profile. Press and release the same stick twice. Holding it for 0.8 seconds switches between single tips and sequences.
 
 Drag the dotted header to move the panel, or focus the header and use the arrow keys. Select the sliders button **Вид панели** (Panel appearance) to [choose a corner, scale and idle opacity](docs/en/guide.md#floating-panel).
 
-The panel is hidden by default when the player goes fullscreen. To keep it visible, turn on **Показывать в полноэкранном плеере** (Show in fullscreen player) under **Вид панели**. Entering or leaving fullscreen stops any sequence and turns off live sending.
+The panel is hidden by default when the player goes fullscreen. To keep it visible, turn on **Показывать в полноэкранном плеере** (Show in fullscreen player) under **Вид панели**.
+
+**In TipPad 1.7.0 live sending can stay on even when the panel is hidden.** Enable it in the room before going fullscreen. Entering or leaving fullscreen keeps your sending mode and stops the current sequence. With the panel hidden, a short prompt shows the mode, amount and any confirmation request. To turn off live sending, double-click the same stick. The browser may intercept Esc. See [fullscreen controls](docs/en/guide.md#fullscreen-player).
 
 **Мини** (Compact) keeps the current sending mode. The minus button collapses the panel to a small, movable TipPad button. Press **+** to expand it. If you drag the panel, open **Вид панели** or collapse the panel, live sending turns off and stays off until you enable it again.
 

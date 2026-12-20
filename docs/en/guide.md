@@ -38,19 +38,29 @@ Drag the dotted header to move the panel. To move it with the keyboard, press Ta
 3. Turn on **Показывать в полноэкранном плеере** (Show in fullscreen player) to keep the panel visible over the video. Turn it off to hide the panel in fullscreen. It is off by default.
 4. Select **Сбросить** (Reset) to restore the default panel settings. Select **Готово** (Done) to close the settings.
 
-Use the player's fullscreen button to test this setting. F11 changes the browser window. **Entering or leaving player fullscreen stops the current sequence and turns off live sending.**
-
-The panel controls remain available when the whole player goes fullscreen. If the browser expands just the video, it can capture all pointer input. In this case TipPad stays in **ТЕСТ** (practice) mode. In Chromium you can still collapse and expand the panel with a stick. Exit fullscreen to send tips or change settings. If your browser cannot overlay native video, the panel returns when you exit fullscreen.
-
 **Мини** (Compact) switches to a smaller layout and keeps the current sending mode. Select **Все** (All) to restore the full layout. Press the minus button to collapse the panel to a small, movable TipPad button. Press **+** to expand it.
 
-To collapse or expand the panel with either hand, **press and release the same stick twice** (LS or RS on Xbox, L3 or R3 on PlayStation). Each press lasts 30-300 ms. Wait 50-450 ms between the first release and the second press. Leave all other buttons released. You can use either stick to expand the panel, even if you used the other one to collapse it.
+When the panel is visible, you can collapse or expand it with either hand. **Press and release the same stick twice** (LS or RS on Xbox, L3 or R3 on PlayStation). Each press lasts 30-300 ms. Wait 50-450 ms between the first release and the second press. Leave all other buttons released. You can use either stick to expand the panel, even if you used the other one to collapse it.
 
 The double-click works without a room profile. It is disabled while you edit, while a dialog is open or while a sequence is active. Holding a stick for 0.8 seconds still switches between **Одиночные** (Single tips) and **Серии** (Sequences).
 
 **Live sending turns off if you drag the panel, open its appearance settings or collapse it.** It stays off when you close the settings or expand the panel. To enable it again, select **Включить отправку** and confirm.
 
 Violentmonkey remembers the position, scale, idle opacity, fullscreen visibility and whether the panel is compact or collapsed. These settings apply to all rooms. The offline demo keeps them until you reload the page.
+
+## Fullscreen player
+
+**You can still spend tokens while the panel is hidden.** In TipPad 1.7.0, live sending stays on when you enter or leave fullscreen, even if the browser expands just the video. Switching from **ТЕСТ** to **ТОКЕНЫ** still requires your confirmation.
+
+1. In the normal room view, choose whether to show the panel under **Вид панели**. Check the recipient, amounts and threshold. If you want to spend tokens, select **Включить отправку**, confirm and check for **ТОКЕНЫ**. Otherwise stay in **ТЕСТ**.
+2. Release all controller buttons. Use the player's fullscreen button. F11 changes the browser window. When the panel is hidden, a short prompt shows the mode, amount and any required confirmation. A native video player may capture clicks. Exit fullscreen to change settings.
+3. **To turn off live sending with the panel hidden, press and release the same stick twice.** This also works while a confirmation is pending. The panel settings stay unchanged. The browser may use Esc just to exit fullscreen. Check for **ТЕСТ** before assuming sending is off.
+
+Entering or leaving fullscreen stops the current sequence and cancels a pending confirmation. Holding a button across the switch does not complete a tip. Release all buttons and press again.
+
+If the switch interrupts form entry or a balance check, TipPad turns off live sending. If the outcome is unclear, check the form and your balance on the site before trying again. TipPad never retries automatically.
+
+Keep the room tab focused and the same controller connected. TipPad must still be able to verify the recipient and use the site's tip form. If the player hides required controls, exit fullscreen and check the room and mode.
 
 ## Choose a room profile
 
@@ -64,7 +74,7 @@ Violentmonkey stores room names, amounts, labels, thresholds and patterns with t
 
 In the full panel, select **Импорт / экспорт** (Import / export) to open **Перенос настроек** (Transfer settings). The file contains room names and amounts. Keep it private and use only synthetic data in bug reports. The file cannot enable live sending.
 
-The YAML field `panel.fullscreen` stores fullscreen visibility. When importing an older file without this field, TipPad 1.6.0 keeps the current setting.
+The YAML field `panel.fullscreen` stores fullscreen visibility. When importing an older file without this field, TipPad keeps the current setting.
 
 1. **Back up your current settings before importing.** Select **Экспорт YAML** (Export YAML) to download a local file with all saved room profiles, amounts, confirmation thresholds, intervals and sequences, plus the controller layout and panel appearance.
 2. Select **Выбрать YAML** (Choose YAML). Choose a UTF-8 `.yaml` or `.yml` file up to 1 MiB. If you edit a copy, follow the exported format. TipPad supports a subset of YAML with fields and block lists indented by two spaces per level. Tags and aliases are unsupported.
@@ -88,7 +98,7 @@ Try both sides in practice first. **Проверка формы** opens the site
 
 Amounts up to and including the limit execute on release. Above the limit, wait for the prompt. Tap one shoulder button (LB/RB or L1/R1) for 40-400 ms, release for 65-900 ms and hold the same button for one second. Complete the gesture within seven seconds. For a sequence, release within two seconds after confirmation.
 
-Esc, switching tabs or losing the controller turns off live sending. See [Floating panel](#floating-panel) for the effects of moving, resizing and collapsing the panel.
+Switching tabs, losing focus or disconnecting the controller turns off live sending. Esc does the same when TipPad receives the key. See [Floating panel](#floating-panel) for the effects of moving, resizing and collapsing the panel.
 
 ## Program a sequence
 
@@ -98,6 +108,6 @@ Choose **Серии** or press either stick (LS/RS or L3/R3) for 0.8 seconds and
 
 The maximum is 100 sends per run. Amounts are integers from 1 to 999999. Intervals are whole seconds from 1 to 3600. The site may impose additional limits. The threshold applies to the sum of all cycles. Confirm the complete cost and verify that the balance is visible. The preview adds up the delays. Actual time includes processing.
 
-Tap a shoulder button (LB/RB or L1/R1) between steps to pause and again to continue. During form preparation this cancels the run. A submitted step still needs a balance check. Any other gamepad button, **Стоп** or Esc stops the run. Stopping cannot undo an attempted payment.
+Tap a shoulder button (LB/RB or L1/R1) between steps to pause and again to continue. During form preparation this cancels the run. A submitted step still needs a balance check. Any other gamepad button, **Стоп** or Esc (if TipPad receives it) stops the run. Stopping cannot undo an attempted payment.
 
 TipPad requires the form to close and the displayed balance to decrease by the expected amount within five seconds. Any discrepancy stops the sequence without a retry. The displayed balance is only a signal. Avoid concurrent spending and verify uncertain results on the site. Timing does not track other services or device reactions.

@@ -649,7 +649,18 @@ async function gestureWithoutProfile({ page, key, sent, openFixture }) {
 
 async function fullscreenBrowser({ page, key, arm, tap, sent, openFixture, shot }) {
   const main = page.locator("main");
+  const notice = page.locator("#notice");
   const initial = await page.evaluate(() => ({ saved, labels: window.labels }));
+  const mode = async (expected) => {
+    await key([], 320);
+    assert.equal(await page.textContent("#mode"), expected, await page.textContent("#status"));
+  };
+  const confirm = async () => {
+    await key([5]);
+    await key([]);
+    await key([5], 1400);
+    await key([], 300);
+  };
   const enter = async (tag) => {
     await page.evaluate(async (tag) => {
       const player = document.createElement(tag);
@@ -661,7 +672,6 @@ async function fullscreenBrowser({ page, key, arm, tap, sent, openFixture, shot 
       await ready;
     }, tag);
     assert.equal(await page.evaluate(() => document.fullscreenElement.localName), tag);
-    assert.equal(await page.textContent("#mode"), "ТЕСТ");
   };
   const exit = async () => {
     await page.evaluate(async () => {
@@ -672,17 +682,16 @@ async function fullscreenBrowser({ page, key, arm, tap, sent, openFixture, shot 
       await ready;
     });
     await main.waitFor({ state: "visible", timeout: 3000 });
-    assert.equal(await page.textContent("#mode"), "ТЕСТ");
   };
-  await arm();
-  await key([0]);
+
+  // The visibility preference must never arm sending on its own.
   await enter("div");
   assert(await main.isHidden());
-  await key([], 280);
+  await mode("ТЕСТ");
   await tap(0);
-  await doubleClickStick(key, 10);
   assert.deepEqual(await sent(), []);
   await exit();
+  await mode("ТЕСТ");
   assert(await page.isVisible("#grid"));
   await page.click("#seriesTab");
   await key([], 300);
@@ -690,8 +699,94 @@ async function fullscreenBrowser({ page, key, arm, tap, sent, openFixture, shot 
   assert(await page.isVisible("#run"));
   await enter("div");
   await exit();
+  await mode("ТЕСТ");
   assert(await page.isHidden("#run"));
   await page.click("#singleTab");
+
+  // A held button cannot send on release across a transition. A new press
+  // after neutral can send, even when the panel is intentionally hidden.
+  for (const tag of ["div", "video"]) {
+    await openFixture(initial);
+    await arm();
+    await key([0]);
+    await enter(tag);
+    assert(await main.isHidden());
+    await mode("ТОКЕНЫ");
+    assert.deepEqual(await sent(), []);
+    await tap(1);
+    assert.deepEqual(await sent(), ["5"]);
+    await key([], 1000);
+    await tap(2);
+    assert(await notice.isVisible());
+    assert.match(await notice.textContent(), /20 ток/);
+    assert(await main.isHidden());
+    assert.equal(await notice.evaluate((el) => getComputedStyle(el).pointerEvents), "none");
+    if (process.env.TIPPAD_SHOTS && tag === "video")
+      await page.screenshot({ path: path.join(process.env.TIPPAD_SHOTS, "fullscreen.png") });
+    assert.deepEqual(await sent(), ["5"]);
+    if (tag === "div") {
+      // The prompt cannot be accepted after exiting fullscreen.
+      await exit();
+      await mode("ТОКЕНЫ");
+      await confirm();
+      assert.deepEqual(await sent(), ["5"]);
+      await tap(0);
+      assert.deepEqual(await sent(), ["5", "2"]);
+    } else {
+      await confirm();
+      assert.deepEqual(await sent(), ["5", "20"]);
+      await key([], 1000);
+      await key([0]);
+      await page.evaluate(() => (window.pads = 0));
+      await mode("ТЕСТ");
+      await page.evaluate(() => (window.pads = 1));
+      await mode("ТЕСТ");
+      await tap(0);
+      await exit();
+      await mode("ТЕСТ");
+      assert.deepEqual(await sent(), ["5", "20"]);
+    }
+  }
+  for (const raw of [0, 2]) {
+    await openFixture(initial);
+    await arm();
+    await enter("div");
+    await mode("ТОКЕНЫ");
+    await tap(raw);
+    // Stop during cooldown or before a large tip has been confirmed.
+    await doubleClickStick(key, raw === 0 ? 10 : 11);
+    await mode("ТЕСТ");
+    assert(await main.isHidden());
+    assert.match(await notice.textContent(), /выключена/);
+    await exit();
+    await mode("ТЕСТ");
+    assert.deepEqual(await sent(), raw === 0 ? ["2"] : []);
+  }
+  for (const cause of ["hidden", "offscreen"]) {
+    await openFixture(initial);
+    await arm();
+    await enter("div");
+    await mode("ТОКЕНЫ");
+    await tap(2);
+    await notice.evaluate((el, cause) => {
+      if (cause === "hidden") el.hidden = true;
+      else el.style.transform = "translateX(200vw)";
+    }, cause);
+    await mode("ТЕСТ");
+    assert.deepEqual(await sent(), []);
+    await exit();
+  }
+  await openFixture(initial);
+  await arm();
+  await enter("div");
+  await mode("ТОКЕНЫ");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await mode("ТЕСТ");
+  await tap(0);
+  await exit();
+  await mode("ТЕСТ");
+  assert.deepEqual(await sent(), []);
+
   await page.click("#view");
   assert(!(await page.isChecked("#fullscreen")));
   const size = page.viewportSize();
@@ -713,58 +808,68 @@ async function fullscreenBrowser({ page, key, arm, tap, sent, openFixture, shot 
   const panelView = await page.evaluate(() => window.panelView);
   assert.equal(panelView.fullscreen, true);
   assert.equal(panelView.opacity, 60);
-  await openFixture({ ...initial, panelView });
   for (const tag of ["div", "video"]) {
+    await openFixture({ ...initial, panelView });
     await arm();
     await enter(tag);
-    if (tag === "video") {
-      // Native playback controls own pointer input. Keep practice controls
-      // available from the stick without covering them with a modal.
-      assert(await main.evaluate((el) => el.getRootNode().host.matches(":popover-open")));
-      assert(await page.isVisible("#fullscreenNote"));
-      await key([], 280);
-      assert(await page.isDisabled("#arm"));
-      await doubleClickStick(key, 11);
-      assert(await page.isVisible("main.mini"));
-      await doubleClickStick(key, 10);
-      assert(await page.isVisible("#grid"));
-      await exit();
-      assert.deepEqual(await sent(), []);
-      continue;
-    }
-    // Confirm that the fullscreen player does not intercept the controls.
-    assert(
-      await main.evaluate((el) => {
-        const r = el.getBoundingClientRect();
-        return document.elementFromPoint(r.x + 20, r.y + 20) === el.getRootNode().host;
-      }),
-    );
-    await page.click("#compact", { timeout: 3000 });
-    await page.click("#compact");
-    await arm();
-    // The player's styles can hide an open popover without leaving fullscreen.
-    await main.evaluate((el) =>
-      el.getRootNode().host.style.setProperty("display", "none", "important"),
-    );
-    await key([], 250);
-    assert(await main.isHidden());
-    assert.equal(await page.textContent("#mode"), "ТЕСТ");
-    await main.evaluate((el) => el.getRootNode().host.style.removeProperty("display"));
-    await arm();
+    await mode("ТОКЕНЫ");
+    assert(await main.isVisible());
+    await tap(0);
+    assert.deepEqual(await sent(), ["2"]);
     await exit();
-    assert.deepEqual(await sent(), []);
+    await mode("ТОКЕНЫ");
+    assert.deepEqual(await sent(), ["2"]);
   }
+  await openFixture({ ...initial, panelView });
+  await enter("video");
+  // Native playback controls own pointer input. Keep the sticks available.
+  await mode("ТЕСТ");
+  assert(await main.evaluate((el) => el.getRootNode().host.matches(":popover-open")));
+  await doubleClickStick(key, 11);
+  assert(await page.isVisible("main.mini"));
+  await doubleClickStick(key, 10);
+  assert(await page.isVisible("#grid"));
+  await exit();
+  await mode("ТЕСТ");
+  assert.deepEqual(await sent(), []);
+
   await enter("div");
+  await mode("ТЕСТ");
+  // Confirm that the fullscreen player does not intercept the controls.
+  assert(
+    await main.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return document.elementFromPoint(r.x + 20, r.y + 20) === el.getRootNode().host;
+    }),
+  );
+  await page.click("#compact", { timeout: 3000 });
+  await page.click("#compact");
+  await arm();
+  // The player's styles can hide an open popover without leaving fullscreen.
+  await main.evaluate((el) =>
+    el.getRootNode().host.style.setProperty("display", "none", "important"),
+  );
+  await key([], 250);
+  assert(await main.isHidden());
+  assert.equal(await page.textContent("#mode"), "ТЕСТ");
+  await main.evaluate((el) => el.getRootNode().host.style.removeProperty("display"));
+  await arm();
+  await exit();
+  await mode("ТОКЕНЫ");
+  assert.deepEqual(await sent(), []);
+  await enter("div");
+  await mode("ТОКЕНЫ");
   await page.click("#view");
   await page.uncheck("#fullscreen");
   assert(await main.isHidden());
   assert.equal(await page.evaluate(() => window.panelView.fullscreen), false);
   await exit();
+  await mode("ТЕСТ");
   assert(await page.isVisible("#grid"));
   assert.deepEqual(await sent(), []);
   await openFixture(initial);
   await key([], 300);
-  console.log("Fullscreen panel, native video, visibility, persistence and disarming passed");
+  console.log("Fullscreen tips, confirmation, hidden panel, native video and cancellation passed");
 }
 
 async function panelBrowser({ page, key, arm, tap, sent, openFixture }) {
