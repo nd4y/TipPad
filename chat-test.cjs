@@ -180,12 +180,17 @@ async function run(page) {
     await ready;
   });
   await page.waitForSelector("main");
+  await page.waitForSelector("#arm:enabled");
   await page.keyboard.press("Alt+y");
   await page.waitForSelector("#livePrompt");
   assert(await page.locator("#cancelLive").evaluate((el) => el.matches(":focus")));
+  await page.waitForSelector("#arm:disabled");
   await page.keyboard.press("Enter");
   await page.waitForSelector("#livePrompt", { state: "hidden" });
   await mode("TEST");
+  // The next animation frame re-enables activation after cancellation.
+  await page.waitForSelector("#arm:enabled");
+  assert.deepEqual(await state(), { value: "", inputs: [], sent: [], spent: 0 });
   await page.keyboard.press("Alt+y");
   await page.waitForSelector("#livePrompt");
   assert.match(await page.innerText("#livePrompt"), /sample_room/);
