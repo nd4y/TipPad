@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.6.0
+// @version      1.7.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Одиночные чаевые и настраиваемые серии для любой руки. При запуске включён тест.
@@ -672,7 +672,7 @@
 
   // Store fractions of the space left around the panel, so corners stay pinned
   // when content, zoom or the viewport changes. Never persist an armed state.
-  function panelView(main, $, disarm, click) {
+  function panelView(main, $, disarm, click, onTransition) {
     const key = "panelView.v1";
     const defaults = defaultView;
     let prefs = { ...defaults };
@@ -745,10 +745,11 @@
     const host = main.getRootNode().host;
     let target = null;
     function syncFullscreen() {
-      disarm();
+      const previous = target;
       if ($("config").open) $("config").close();
       target = document.fullscreenElement;
       main.hidden = !!target;
+      $("notice").hidden = true;
       if (host.hasAttribute("popover")) {
         if (host.matches(":popover-open")) host.hidePopover();
         host.removeAttribute("popover");
@@ -756,34 +757,51 @@
       const native = target?.matches("video, audio, iframe, canvas, object, embed, img");
       $("fullscreenNote").hidden = !native;
       const parent =
-        target && prefs.fullscreen && !native && target !== document.documentElement
-          ? target
-          : document.body;
+        target && !native && target !== document.documentElement ? target : document.body;
       if (host.parentNode !== parent) parent.append(host);
-      if (target && prefs.fullscreen) {
+      if (target) {
         if (typeof host.showPopover === "function") {
           host.popover = "manual";
           try {
             host.showPopover();
-            main.hidden = !host.matches(":popover-open");
+            main.hidden = !prefs.fullscreen || !host.matches(":popover-open");
           } catch {
             // A player can be removed while entering fullscreen. Fail closed.
             main.hidden = true;
           }
-        } else main.hidden = !!native;
+        } else main.hidden = !prefs.fullscreen || !!native;
       }
       if (main.hidden && !$("appearance").hidden) settings(false);
       fit();
+      if (previous !== target) onTransition();
     }
-    function displayed() {
-      if (main.hidden || target !== document.fullscreenElement) return false;
+    function refreshTarget() {
+      // The fullscreen element can change before the event is delivered.
+      if (target !== document.fullscreenElement) syncFullscreen();
+    }
+    const hiddenPanel = () => !!target && !prefs.fullscreen;
+    function controlsReady(requireNotice = false) {
+      if (target !== document.fullscreenElement) return false;
+      if (!target) return !main.hidden;
+      const inPlayer = host.hasAttribute("popover")
+        ? host.matches(":popover-open")
+        : host.parentNode === target || target === document.documentElement;
+      if (!inPlayer || !target.isConnected) return false;
+      if (!hiddenPanel()) return !main.hidden && visible(main);
+      // Only the explicit view preference may hide the panel. If the player
+      // suppresses our feedback layer, don't accept a blind confirmation.
+      const notice = $("notice");
+      if (!visible(host)) return false;
+      if (notice.hidden) return !requireNotice;
+      const box = notice.getBoundingClientRect();
       return (
-        !target ||
-        (prefs.fullscreen &&
-          visible(main) &&
-          (host.hasAttribute("popover")
-            ? host.matches(":popover-open")
-            : host.parentNode === target))
+        visible(notice) &&
+        box.width > 0 &&
+        box.height > 0 &&
+        box.top >= 0 &&
+        box.left >= 0 &&
+        box.right <= innerWidth &&
+        box.bottom <= innerHeight
       );
     }
     function apply() {
@@ -909,20 +927,22 @@
     };
     apply();
     syncFullscreen();
-    document.addEventListener("fullscreenchange", syncFullscreen);
+    document.addEventListener("fullscreenchange", refreshTarget);
     const observer = new ResizeObserver(() => position());
     observer.observe(main);
     window.addEventListener("resize", fit);
     function dispose() {
       observer.disconnect();
-      document.removeEventListener("fullscreenchange", syncFullscreen);
+      document.removeEventListener("fullscreenchange", refreshTarget);
       window.removeEventListener("resize", fit);
     }
     return {
       collapse,
       dispose,
-      displayed,
-      canArm: () => displayed() && $("fullscreenNote").hidden,
+      refreshTarget,
+      hiddenPanel,
+      controlsReady,
+      canArm: () => !main.hidden && $("fullscreenNote").hidden && controlsReady(),
       current: () => ({ ...prefs }),
       restore(settings) {
         prefs = { ...settings };
@@ -942,6 +962,14 @@
         :host{all:initial;color-scheme:dark}
         *{box-sizing:border-box}
         [hidden]{display:none!important}
+        #notice{position:fixed;top:max(16px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+          width:max-content;max-width:min(440px,calc(100vw - 24px));border:1px solid #535667;
+          border-radius:12px;box-shadow:0 6px 24px #0005;background:#14141ef2;color:#f7f5ff;
+          padding:9px 14px;pointer-events:none;user-select:none;text-align:center;overflow-wrap:anywhere;
+          font:600 14px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+        #notice b{display:block;color:#83edd5;font-size:11px;letter-spacing:.05em;margin-bottom:3px}
+        #notice.live b{color:#ffc8a3}
+        #notice.live{border-color:#c68c68}
         main{position:absolute;left:0;top:0;transform-origin:top left;max-width:var(--max-w);
           width:396px;max-height:var(--max-h);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
           font:14px/1.4 system-ui,sans-serif;color:#f7f5ff;background:#171720;border:1px solid #464456;
@@ -1078,6 +1106,7 @@
         #applyYaml{background:#633aa5;border-color:#946ad7}
         #config .actions:last-child{margin-bottom:0}
       </style>
+      <div id="notice" role="status" aria-atomic="true" hidden><b id="noticeMode"></b><span id="noticeText"></span></div>
       <main>
         <header>
           <div id="grip" tabindex="0" role="group" title="Перетащите панель или перемещайте стрелками" aria-label="Положение панели. Перетащите или используйте стрелки">
@@ -1114,7 +1143,7 @@
             <button data-layout="ps">PlayStation</button>
           </div>
           <small id="device"></small>
-          <p id="fullscreenNote" hidden>Полноэкранное видео · только тест. Для настроек и отправки выйдите из полного экрана.</p>
+          <p id="fullscreenNote" hidden>Полноэкранное видео · для настроек и включения отправки выйдите из полного экрана.</p>
           <div id="tabs" class="row" hidden>
             <button id="singleTab" aria-pressed="true">Одиночные</button>
             <button id="seriesTab" aria-pressed="false">Серии</button>
@@ -1237,19 +1266,29 @@
       editingSlot = 0,
       stoppedRun = false;
     const gesture = panelGesture();
+    const notice = $("notice");
+    let noticeUntil = 0,
+      transitioned = false;
     const focused = () =>
       !document.hidden &&
       document.hasFocus() &&
       room() === name &&
       host.isConnected &&
-      view.displayed();
+      view.controlsReady(live && (busy || machine?.pending));
     function status(message, sec) {
       const text = message + (sec ? " · " + sec + " с" : "");
       if ($("status").textContent !== text) $("status").textContent = text;
+      if (!main.hidden || !document.fullscreenElement) return;
+      const heading = (live ? "ТОКЕНЫ" : "ТЕСТ") + " · " + name + (series ? " · СЕРИИ" : "");
+      if ($("noticeMode").textContent !== heading) $("noticeMode").textContent = heading;
+      if ($("noticeText").textContent !== text) $("noticeText").textContent = text;
+      notice.classList.toggle("live", live);
+      notice.hidden = false;
+      noticeUntil = performance.now() + 2600;
     }
-    function stop(message) {
+    function stop(message, keepLive = false) {
       ++epoch;
-      live = false;
+      live = live && keepLive === true;
       gesture.reset();
       machine?.reset();
       if (active) {
@@ -1264,10 +1303,28 @@
         active = null;
         $("run").hidden = true;
       }
-      main.classList.remove("live", "running");
-      $("mode").textContent = "ТЕСТ";
-      $("arm").textContent = "Включить отправку";
+      main.classList.remove("running");
+      main.classList.toggle("live", live);
+      $("mode").textContent = live ? "ТОКЕНЫ" : "ТЕСТ";
+      $("arm").textContent = live ? "Выключить отправку" : "Включить отправку";
       if (message) status(message);
+    }
+    function fullscreenChanged() {
+      transitioned = true;
+      // Invalidate unfinished gestures and async work. Never resume a series
+      // or re-arm a session that was already stopped.
+      if (busy && (!active || active.sending || active.awaiting)) {
+        stop("Отправка остановлена · проверьте форму и баланс");
+        return;
+      }
+      const action = active
+        ? "Серия остановлена"
+        : machine?.pending
+          ? "Выбор отменён"
+          : series
+            ? "Серии"
+            : "Одиночные чаевые";
+      stop(action + (live ? " · отправка включена" : " · без списаний"), true);
     }
     function labelEditor() {
       $("entries")
@@ -1611,6 +1668,7 @@
         else machine?.reset();
       },
       click,
+      fullscreenChanged,
     );
     const config = $("config");
     let pendingImport,
@@ -1834,11 +1892,17 @@
             name +
             "?\n" +
             limit +
-            "\nДля серий учитывается общая сумма. При смене вкладки отправка отключится.",
+            "\nДля серий учитывается общая сумма. В полном экране геймпад работает и при скрытой панели. Двойное нажатие стика выключит отправку. При смене вкладки отправка отключится.",
         )
       )
         return;
-      if (!focused() || !receiver(name) || !padKey || identity(readPad()) !== padKey)
+      if (
+        !view.canArm() ||
+        !focused() ||
+        !receiver(name) ||
+        !padKey ||
+        identity(readPad()) !== padKey
+      )
         return stop("Проверьте комнату и контроллер");
       ++epoch;
       live = true;
@@ -2024,12 +2088,15 @@
       const startEpoch = epoch,
         key = padKey;
       const guard = () => {
+        const current = probe ? null : readPad();
         if (
           disposed ||
           epoch !== startEpoch ||
           !focused() ||
+          performance.now() - lastFrame > 300 ||
           !receiver(name) ||
-          (!probe && (!live || !key || identity(readPad()) !== key || !unchanged()))
+          (!probe &&
+            (!live || !key || identity(current) !== key || stickPressed(current) || !unchanged()))
         )
           throw Error("Получатель, настройки или контроллер изменились");
       };
@@ -2084,9 +2151,17 @@
       [window, "keydown", manual],
     ];
     for (const [target, type, fn] of events) target.addEventListener(type, fn, true);
+    function stickPressed(pad) {
+      return [10, 11].some((id) => pad.buttons[id].pressed || pad.buttons[id].value > 0.12);
+    }
     function frame(now) {
       if (disposed) return;
       try {
+        view.refreshTarget();
+        const screenChange = transitioned;
+        transitioned = false;
+        if (!notice.hidden && now >= noticeUntil && !busy && !machine?.pending)
+          notice.hidden = true;
         const pad = readPad();
         const current = identity(pad);
         if (current !== padKey) {
@@ -2100,10 +2175,16 @@
             refreshLabels();
           }
         }
-        if ((live || active) && (!focused() || now - lastFrame > 300 || (live && !receiver(name))))
+        // Fullscreen animations may delay one frame. Input has already been
+        // reset and must return to neutral before any new selection.
+        if (
+          (live || active) &&
+          (!focused() || now - lastFrame > (screenChange ? 1500 : 300) || (live && !receiver(name)))
+        )
           abort();
         lastFrame = now;
         if (active && pad) scanRun(active, pad);
+        else if (busy && live && pad && stickPressed(pad)) stop("Стоп · проверьте форму и баланс");
         const info = !pad
           ? padIssue
           : layout.title +
@@ -2116,10 +2197,17 @@
         const controlsAvailable = !busy && profile && view.canArm();
         $("arm").disabled = !live && (!pad || !controlsAvailable);
         $("probe").disabled = live || !controlsAvailable;
-        const available = pad && !busy && !active && now >= cooldown;
-        const ready = available && usable(true);
-        if (!ready || machine?.pending) gesture.reset();
-        else if (gesture.step(now, pad.buttons)) view.collapse();
+        const canRead = pad && !busy && !active;
+        const available = canRead && now >= cooldown;
+        const canToggle = canRead && usable(true);
+        const ready = available && canToggle;
+        // Stopping live mode must also work during a pending confirmation
+        // and during the short cooldown immediately after a tip.
+        if (!canToggle || (!live && (machine?.pending || !available))) gesture.reset();
+        else if (gesture.step(now, pad.buttons)) {
+          if (view.hiddenPanel()) stop("Отправка выключена");
+          else view.collapse();
+        }
         if (!machine || !available || main.classList.contains("mini")) machine?.reset();
         else if (!ready) {
           machine.reset();
