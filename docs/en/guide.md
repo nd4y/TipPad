@@ -52,7 +52,7 @@ When the panel is visible, you can collapse or expand it with either hand. **Pre
 
 The double-click works without a room profile. It is disabled while you edit, while a dialog is open or while a sequence is active. Holding a stick for 0.8 seconds still switches between **Single tips** and **Sequences**.
 
-**Live sending turns off if you drag the panel, open its settings or collapse it.** It stays off when you close the settings or expand the panel. To enable it again, select **Enable live tips** and confirm.
+**Live sending turns off if you drag the panel, open its settings or collapse it.** It stays off when you close the settings or expand the panel. To enable it again, use **Enable live tips** or the [controller gesture](#enable-live-tips-with-one-hand) and confirm.
 
 Violentmonkey remembers the position, scale, idle opacity, fullscreen visibility and whether the panel is compact or collapsed. These settings apply to all rooms. The offline demo keeps them until you reload the page.
 
@@ -60,7 +60,7 @@ Violentmonkey remembers the position, scale, idle opacity, fullscreen visibility
 
 **You can still spend tokens while the panel is hidden.** Live sending stays on when you enter or leave fullscreen, even if the browser expands just the video. Switching from **TEST** to **LIVE** still requires your confirmation.
 
-1. In **Panel settings**, choose whether to show TipPad in fullscreen. If you want to send tips with the panel hidden, [check chat and enable live tips](#check-chat-and-enable-live-tips) before entering fullscreen. If the panel stays visible, you can select **Enable live tips** and confirm directly in the player.
+1. In **Panel settings**, choose whether to show TipPad in fullscreen. [Check chat](#check-chat-and-enable-live-tips) in the room first. You can enable live tips before going fullscreen, select **Enable live tips** on a visible panel or [use the controller](#enable-live-tips-with-one-hand) with the panel hidden. Wait for a visible confirmation dialog. If the panel is collapsed to **+**, expand it first.
 2. Release all controller buttons. Use the player's fullscreen button. F11 changes the browser window. When the panel is hidden, a short prompt shows the mode, amount and any required confirmation.
 3. **With the panel visible**, press **Alt+Y** if the browser's video player intercepts clicks. In **TEST**, the shortcut opens TipPad's confirmation prompt with **Cancel** focused. Review the details, press **Tab** to focus **Enable**, then press **Enter** to approve. In **LIVE**, **Alt+Y** turns off live sending.
 4. **To turn off live sending with the panel hidden, press and release the same stick twice.** This also works while a confirmation is pending. The panel settings stay unchanged. The browser may use Esc just to exit fullscreen. Check for **TEST** before assuming sending is off.
@@ -83,11 +83,21 @@ Violentmonkey stores room names, amounts, labels, thresholds and patterns with t
 
 ![Automatic VibeMate profile with single-tip amounts in practice mode](../images/auto-room-en.png)
 
-1. With TipPad 1.12.0 installed, open a room with VibeMate. You can leave its widget closed. Once TipPad detects a complete menu for that room, it creates and selects a profile unless you already have one that takes priority.
-2. Look for **Auto profile · VibeMate** above the button grid. Open **Profiles** to review the room and amounts. TipPad assigns the 12 lowest available amounts in ascending order and disables any empty slots. The confirmation threshold starts at 0 and there are no sequences.
+1. Open a room with VibeMate. You can leave its widget closed. Once TipPad detects a complete menu for that room, it creates and selects a profile unless you already have one that takes priority.
+2. Look for **Auto profile · VibeMate** above the button grid. Open **Profiles** to review the room and amounts. TipPad assigns the 12 lowest available amounts in ascending order and disables any empty slots. The default confirmation threshold is **15 tokens**. Automatic profiles start without sequences.
 3. Try the buttons in **TEST**. Automatic setup never sends a tip. To spend tokens, you must still [enable live tips](#check-chat-and-enable-live-tips) and confirm. If the automatic assignments change, TipPad switches back to **TEST**. Check the new amounts before enabling live tips again.
 
 TipPad reads the VibeMate 1.6.2 widget's page elements, including hidden elements inside an open shadow DOM. The room name must match exactly. TipPad never clicks VibeMate controls. On a first visit, the widget may not have loaded a menu yet. Until there is one, use the sample profile or [read a menu in Toys](#toys).
+
+### Set the automatic profile threshold
+
+**TipPad 1.13.0 raises the default from 0 to 15 tokens**, including for automatic profiles restored from the cache. Once **LIVE** is on, amounts up to and including the threshold can be sent without further confirmation.
+
+1. Open **Panel settings** using the sliders in the header. Find **Auto profiles**.
+2. In **Send without confirmation up to**, enter a whole number from 0 to 999999. Use **0** to confirm every action, as in 1.12.0.
+3. Select **Apply**. All automatic profiles share this setting. Manually saved and imported profiles keep their own thresholds.
+
+For example, with a threshold of 15, a 15-token tip goes through on release and a 16-token tip requires the [tip confirmation gesture](#confirm-or-cancel). The [session limit](#session-limit) still applies. Setting the threshold to 0 requires confirmation for every tip. Setting the session limit to 0 removes the overall spending cap.
 
 ### Which profile takes priority
 
@@ -134,7 +144,7 @@ The rate in tokens per minute assumes one tip as soon as the previous reaction e
 
 1. If you want to keep the previous assignments, [export a YAML backup](#transfer-settings) first.
 2. Select **Preview profile**. An exact command takes priority over a range. For example, if `2` selects Wave and `2-10` selects Low, the first available Low amount is 3. TipPad uses the first available amount from each range and fills the slots with the 12 lowest amounts in ascending order. Unused slots are disabled.
-3. Review the amounts and labels. Select **Save** to replace all 12 single-tip assignments for this room. An existing profile keeps its threshold and sequences. A new profile created from the menu starts with a threshold of 0 (confirm every action) and no sequences. Saving makes this a manual profile and includes it in the usual YAML export.
+3. Review the amounts and labels. Select **Save** to replace all 12 single-tip assignments for this room. An existing profile keeps its threshold and sequences. A new manual profile created with **Preview profile** starts with a threshold of 0 (confirm every action) and no sequences. Saving makes this a manual profile and includes it in the usual YAML export.
 
 TipPad highlights the latest matching reaction and estimates the remaining time from the simulated tip in **TEST** or the chat command in **LIVE**. The timer receives no signal from the device. It cannot confirm a charge or physical response and never changes the amount, confirmation rules or session limit.
 
@@ -145,10 +155,25 @@ TipPad highlights the latest matching reaction and estimates the remaining time 
 TipPad uses the [Chaturbate chat command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is a whole number of tokens. For each tip, TipPad enters the command in public room chat and clicks the chat send button once. It never uses the separate tip form or retries a command.
 
 1. In **TEST**, open the room's public chat. Leave the message box empty and move focus out of it. Select **Check chat**. This checks the controls without typing or sending anything.
-2. Select **Enable live tips**. In the TipPad panel, check the recipient, room confirmation threshold and session limit. Choose **Enable** to proceed or **Cancel** to stay in **TEST**. Switching modes or losing focus cancels a pending request.
+2. Select **Enable live tips** or [use the controller](#enable-live-tips-with-one-hand). Check the recipient, room confirmation threshold and session limit in the dialog. With the pointer, select **Enable** to proceed or **Cancel** to stay in **TEST**. Switching modes or losing focus cancels a pending request.
 3. Look for **LIVE** before using the controller to spend tokens. Leave public chat open and the input empty between tips.
 
 TipPad stops if you have a draft, private messaging is active, it cannot identify a single set of public chat controls or another script changes the command before sending. Save your draft elsewhere if needed. Return to public chat and repeat **Check chat**. If the result of a previous attempt is unclear, check your balance first.
+
+### Enable live tips with one hand
+
+Start in **TEST** with all buttons released. If the panel is collapsed to **+**, expand it first by pressing **+** or double-clicking either stick. A panel hidden by fullscreen can stay hidden. You must be able to see the confirmation dialog.
+
+| Controller  | Left hand | Right hand |
+| ----------- | --------- | ---------- |
+| Xbox        | LB + LS   | RB + RS    |
+| PlayStation | L1 + L3   | R1 + R3    |
+
+1. Choose one side. Press its shoulder button and click the stick straight down within half a second of each other. Hold both together for **1.2 seconds**.
+2. When the dialog opens, **release both buttons**. Check the room name, confirmation threshold and session limit. Wait until the prompt names the button to hold.
+3. Hold **only the same shoulder button** for **1 second**. For example, after **RB + RS**, release both and then hold **RB** alone. Release it and check for **LIVE**.
+
+Complete the gesture within 10 seconds of the dialog opening. Another button, an early release during the final hold or a timeout cancels the request. If you cannot read the dialog, let it expire and exit fullscreen. Enabling live tips alone sends nothing. For amounts above your threshold, use the separate [tip confirmation gesture](#confirm-or-cancel).
 
 ## Session limit
 
@@ -170,7 +195,7 @@ In **Session**, choose a strength from 0% to 100%. The default is 0% (off). You 
 
 ## Sending from one tab
 
-Only one room tab can send at a time. Switching tabs turns off live sending. Check the recipient and select **Enable live tips** in the new tab, then confirm in TipPad. No tab takes over automatically.
+Only one room tab can send at a time. Switching tabs turns off live sending. Check the recipient and [enable live tips](#check-chat-and-enable-live-tips) again in the new tab. No tab takes over automatically.
 
 Keep all rooms on the same host in one browser profile. TipPad uses Web Locks for tabs on the same origin (scheme, host and port). Without Web Locks, live sending is blocked and **TEST** remains available.
 
@@ -184,15 +209,17 @@ Open **Import / export** in the full panel. The file contains room names and amo
 
 The export includes available automatic profiles as ordinary button assignments. Importing them makes them manual profiles. Later VibeMate menus cannot overwrite those assignments. The YAML file excludes menu history and device status.
 
+The optional top-level field `autoLimit` stores the shared automatic profile threshold, for example `autoLimit: 15`. An older file without this field leaves the current setting unchanged. An increase requires checking the approval box in the preview.
+
 The top-level YAML field `language` selects the interface language. Use `language: "en"` for English or `language: "ru"` for Russian. Older files without this field preserve your current language.
 
 The YAML field `panel.fullscreen` stores fullscreen visibility. When importing an older file without this field, TipPad keeps the current setting.
 
 The YAML field `controls.limit` stores the session limit and `controls.strength` stores vibration strength. The switches `controls.request`, `controls.confirm` and `controls.stop` enable the three signals. The session total and tab lock stay local. Importing a file never resets the counter or transfers control to another tab.
 
-1. **Back up your current settings before importing.** Select **Export YAML** to download a local file with all saved room profiles, amounts, confirmation thresholds, intervals and sequences, plus the interface language, controller layout, panel appearance, session limit and vibration preferences.
+1. **Back up your current settings before importing.** Select **Export YAML** to download a local file with all saved room profiles, amounts, confirmation thresholds, intervals and sequences, plus the interface language, controller layout, panel appearance, automatic profile threshold, session limit and vibration preferences.
 2. Click **Choose YAML** and open a UTF-8 `.yaml` or `.yml` file up to 1 MiB. If you edit a copy, follow the exported format. TipPad supports a subset of YAML with fields and block lists indented by two spaces per level. Tags and aliases are unsupported.
-3. Review the preview. If the file changes an existing profile or raises or removes the session limit, check the box only after verifying the changes.
+3. Review the changes before checking the approval box. It is required to replace an existing profile, increase the automatic profile threshold or raise or remove the session limit.
 4. Select **Import**. TipPad adds new profiles, replaces approved profiles and updates only the settings included in the file. Other rooms keep their profiles.
 5. Check the practice mode indicator (**TEST** or **ТЕСТ**), recipient, amounts, thresholds and session limit. Reload other open room tabs so they use the new settings. In the offline demo, imported settings last until you reload the page.
 
@@ -212,7 +239,7 @@ Try both sides in **TEST** first. [Enable live tips](#check-chat-and-enable-live
 
 ## Confirm or cancel
 
-If a tip would exceed the session limit, TipPad blocks it. Otherwise, tips up to and including the room threshold are submitted on release. Above the threshold, wait for the prompt. Tap one shoulder button (LB/RB or L1/R1) for 40-400 ms, release for 65-900 ms and hold the same button for one second. Complete the gesture within seven seconds. For a sequence, release within two seconds after confirmation.
+Once **LIVE** is on, each tip is a separate action. If a tip would exceed the session limit, TipPad blocks it. Otherwise, tips up to and including the room threshold are submitted on release. Above the threshold, wait for the prompt. Tap one shoulder button (LB/RB or L1/R1) for 40-400 ms, release for 65-900 ms and hold the same button for one second. Complete the gesture within seven seconds. For a sequence, release within two seconds after confirmation.
 
 Switching tabs, losing focus or disconnecting the controller turns off live sending. Esc does the same when TipPad receives the key. See [Floating panel](#floating-panel) for the effects of moving, resizing and collapsing the panel.
 

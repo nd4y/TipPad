@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.12.0
+// @version      1.13.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  One-handed gamepad tips and customizable sequences. Starts in test mode.
@@ -143,11 +143,10 @@
       ? s + t(" s", " с")
       : Math.floor(s / 60) + t(" min ", " мин ") + (s % 60) + t(" s", " с");
   const roomOK = (name) => typeof name === "string" && /^[a-z0-9_]{1,50}$/.test(name);
+  const validLimit = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 999999;
   const valid = (p) =>
     p &&
-    Number.isSafeInteger(p.limit) &&
-    p.limit >= 0 &&
-    p.limit <= 999999 &&
+    validLimit(p.limit) &&
     validPatterns(p.patterns) &&
     Array.isArray(p.slots) &&
     p.slots.length === 12 &&
@@ -393,6 +392,70 @@
     return { step, reset };
   }
 
+  // A bumper plus the stick on the same side never selects an amount.
+  // Require fresh neutral input before the chord and again inside the dialog.
+  function activationGesture() {
+    let neutral, first, since, last, bumper;
+    function reset() {
+      neutral = first = since = last = bumper = undefined;
+    }
+    function step(now, buttons) {
+      if (last !== undefined && (now < last || now - last > 220)) reset();
+      last = now;
+      const down = pressedButtons(buttons);
+      if (!down.length) {
+        if (first !== undefined) reset();
+        neutral ??= now;
+        return;
+      }
+      if (neutral === undefined || now - neutral < 120) return reset();
+      first ??= now;
+      bumper ??= down[0] === 4 || down[0] === 10 ? 4 : 5;
+      if (down.some((k) => k !== bumper && k !== bumper + 6)) return reset();
+      if (since === undefined && now - first > 500) return reset();
+      if (down.length === 1) {
+        if (since !== undefined) reset();
+        return;
+      }
+      since ??= now;
+      if (now - since >= 1200) {
+        const side = bumper;
+        reset();
+        return side;
+      }
+    }
+    return {
+      step,
+      reset,
+      get holdingSince() {
+        return since;
+      },
+    };
+  }
+
+  function activationConfirmation(bumper, start) {
+    let last = start,
+      neutral,
+      held;
+    return (now, buttons) => {
+      if (now < last || now - last > 220 || now - start >= 10000) return "cancel";
+      last = now;
+      const down = pressedButtons(buttons);
+      if (neutral === undefined) {
+        if (down.some((k) => k !== bumper && k !== bumper + 6)) return "cancel";
+        if (down.length) return "release";
+        neutral = now;
+      }
+      if (!down.length) {
+        if (held !== undefined) return "cancel";
+        return now - neutral < 120 ? "release" : "ready";
+      }
+      if (now - neutral < 120 || down.length !== 1 || down[0] !== bumper) return "cancel";
+      held ??= now;
+      return now - held >= 1000 ? "accept" : "hold";
+    };
+  }
+
   const defaultView = {
     x: 0,
     y: 1,
@@ -497,7 +560,9 @@
         names.join(", "),
       );
     }
-    fields(data, ["format", "language", "layout", "panel", "profiles", "controls"]);
+    fields(data, ["format", "language", "layout", "panel", "profiles", "controls", "autoLimit"]);
+    if (data.autoLimit !== undefined)
+      check(validLimit(data.autoLimit), t("auto profile threshold", "порог автопрофилей"));
     if (data.language !== undefined)
       check(data.language === "en" || data.language === "ru", t("language", "язык"));
     const { layout, panel, controls } = data;
@@ -560,11 +625,12 @@
       layout,
       panel,
       ...(controls !== undefined ? { controls } : {}),
+      ...(data.autoLimit !== undefined ? { autoLimit: data.autoLimit } : {}),
       ...(data.language !== undefined ? { language: data.language } : {}),
     };
   }
 
-  function writeConfig({ profiles, layout, panel, controls, language }) {
+  function writeConfig({ profiles, layout, panel, controls, language, autoLimit }) {
     const lines = ['format: "TipPad/1"'];
     const quote = (value) =>
       JSON.stringify(value).replace(
@@ -572,6 +638,7 @@
         (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
       );
     if (language !== undefined) lines.push("language: " + quote(language));
+    if (autoLimit !== undefined) lines.push("autoLimit: " + autoLimit);
     if (layout !== undefined) lines.push("layout: " + quote(layout));
     if (controls !== undefined) {
       lines.push("controls:");
@@ -784,13 +851,18 @@
   const widgetOwners = new WeakMap();
   const ignoredRooms = new Set();
   const autoKey = "vibeRooms.v1";
+  const autoLimitKey = "autoLimit.v1";
+  function readAutoLimit() {
+    const value = GM_getValue(autoLimitKey, 15);
+    return validLimit(value) ? value : 0;
+  }
   const menuSlots = (rows) =>
     Array.from({ length: 12 }, (_, i) =>
       rows[i] ? [rows[i].amount, rows[i].label, rows[i].seconds] : [0, "", 0],
     );
   const manualEntries = (profiles) => [...profiles].filter(([, p]) => !p.vibe);
-  const automaticProfile = (entry) => ({
-    limit: 0,
+  const automaticProfile = (entry, limit) => ({
+    limit,
     slots: Array.from({ length: 12 }, (_, i) => entry.slots[i] || [0, "", 0]),
     patterns: [null, null, null, null],
     vibe: true,
@@ -1431,6 +1503,10 @@
       fit();
     }
     function settings(open) {
+      if (open) {
+        $("autoLimit").defaultValue = $("autoLimit").value = String(readAutoLimit());
+        $("autoError").textContent = "";
+      }
       $("view").setAttribute("aria-expanded", String(open));
       $("appearance").hidden = !open;
       $("panel").hidden = $("compact").hidden = open;
@@ -1632,7 +1708,14 @@
         #appearance label{display:flex;align-items:center;justify-content:space-between;font-weight:600}
         #language{width:50%;min-height:36px}
         #appearance label[for=language]{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid #383546}
-        #languageError:not(:empty){margin-bottom:10px;color:#ffbe9c}
+        #languageError:not(:empty),#autoError:not(:empty){margin-bottom:10px;color:#ffbe9c}
+        #autoSettings{padding:10px 12px;margin-bottom:14px;background:#262236;border-radius:10px}
+        #autoSettings h4{margin:0 0 6px;color:#a2f5df}
+        #autoSettings label{font-size:13px;gap:8px;flex-wrap:wrap}
+        #appearance #autoLimit{margin:0;width:94px;height:34px;padding:5px 8px;cursor:text;font-variant-numeric:tabular-nums}
+        #autoSettings .row{margin-top:7px;flex-wrap:wrap}
+        #autoSettings p{margin:0;flex:1 1 145px;font-size:12px}
+        #applyAutoLimit{flex:none;border-color:#518b81;color:#a2f5df;background:#153431}
         #appearance output{font-variant-numeric:tabular-nums;color:#a2f5df}
         #appearance input{display:block;width:100%;height:26px;margin:4px 0 10px;accent-color:#b590ff;cursor:pointer;padding:0}
         #appearance .fullscreen{gap:12px;margin-top:12px;padding:10px;border-radius:10px;background:#262236;cursor:pointer;color:#efeaff}
@@ -1766,6 +1849,7 @@
         #liveRoom{color:#ffc3a6;font-weight:700}
         #liveTerms{padding:10px 12px;background:#272236;border-radius:10px;font-weight:600}
         #liveBudget{display:block;color:#98ecd5;margin-top:5px;font-variant-numeric:tabular-nums}
+        #padPrompt{color:#a2f5df;font-weight:600;padding:10px 12px;background:#153431;border-radius:10px}
         #livePrompt .actions{margin:14px 0 0}
         #confirmLive{background:#843b26;border-color:#e99366;color:#fff0e7}
         #config h3{font-size:17px;margin:0}
@@ -1824,6 +1908,17 @@
             <option value="en" lang="en">English</option><option value="ru" lang="ru">Русский</option>
           </select></label>
           <div id="languageError" role="alert"></div>
+          <div id="autoSettings">
+            <h4>${t("Auto profiles", "Автопрофили")}</h4>
+            <label for="autoLimit">${t("Send without confirmation up to", "Без подтверждения до")}
+              <input id="autoLimit" type="number" min="0" max="999999" step="1" required aria-describedby="autoHelp autoError">
+            </label>
+            <div class="row">
+              <p id="autoHelp">${t("Tokens, inclusive. Set 0 to confirm every tip.", "Токены, включительно. 0 - подтверждать каждую сумму.")}</p>
+              <button id="applyAutoLimit">${t("Apply", "Применить")}</button>
+            </div>
+            <div id="autoError" role="alert"></div>
+          </div>
           <label for="scale">${t("Scale ", "Масштаб ")}<output id="scaleValue" for="scale"></output></label>
           <input id="scale" type="range" min="70" max="130" step="5">
           <label for="opacity">${t("Idle opacity ", "Непрозрачность в покое ")}<output id="opacityValue" for="opacity"></output></label>
@@ -1927,6 +2022,7 @@
       <dialog id="livePrompt" aria-labelledby="liveTitle" aria-describedby="liveTerms liveWarning">
         <h3 id="liveTitle">${t("Enable real tips for ", "Включить реальные чаевые для ")}<span id="liveRoom"></span>?</h3>
         <div id="liveTerms"><span id="liveLimit"></span><span id="liveBudget"></span></div>
+        <p id="padPrompt" role="status" hidden></p>
         <p id="liveWarning">${t("TipPad sends /tip in public chat. The threshold applies to the full sequence. The controller stays active with the panel hidden in fullscreen.", "TipPad отправляет /tip в общий чат. Порог действует на всю серию. В полном экране геймпад работает и при скрытой панели.")}</p>
         <p>${t("Double-click a stick or switch tabs to turn off live tips.", "Дважды нажмите стик или смените вкладку, чтобы выключить отправку.")}</p>
         <div class="actions"><button id="cancelLive" autofocus>${t("Cancel", "Отмена")}</button><button id="confirmLive">${t("Enable", "Включить")}</button></div>
@@ -1941,7 +2037,7 @@
         </div>
         <p>${t("Choose a TipPad file up to 1 MiB. Check the amounts before importing. Other rooms will be kept.", "Выберите файл TipPad до 1 МиБ. Сверьте суммы перед импортом. Остальные комнаты сохранятся.")}</p>
         <div id="preview" role="region" aria-label="${t("Import preview", "Предпросмотр импорта")}" tabindex="0"></div>
-        <label id="replaceRow" hidden><input type="checkbox" id="replaceYaml">${t(" Allow profile replacement or a higher session limit", " Разрешить замену профилей или повышение лимита сеанса")}</label>
+        <label id="replaceRow" hidden><input type="checkbox" id="replaceYaml">${t(" Allow profile replacement or an increase in the auto profile threshold or session limit", " Разрешить замену профилей, повышение порога автопрофилей или лимита сеанса")}</label>
         <p id="transferError" role="alert"></p>
         <div class="actions"><button id="closeYaml">${t("Close", "Закрыть")}</button><button id="applyYaml" disabled>${t("Import", "Импортировать")}</button></div>
       </dialog>`;
@@ -2027,7 +2123,7 @@
     let choice = preference(GM_getValue(layoutKey, "auto"));
     let layout = chooseLayout(choice);
     const controls = [...$("layouts").querySelectorAll("button")];
-    const load = () => {
+    const load = (autoLimit = readAutoLimit()) => {
       const stored = GM_getValue(storage, []);
       if (
         !Array.isArray(stored) ||
@@ -2040,7 +2136,7 @@
       if (!result.has(starter)) result.set(starter, { limit: 15, slots: original });
       if (!demo)
         for (const [key, entry] of cachedRooms()) {
-          if (!result.has(key)) result.set(key, automaticProfile(entry));
+          if (!result.has(key)) result.set(key, automaticProfile(entry, autoLimit));
         }
       return result;
     };
@@ -2060,8 +2156,9 @@
       editingSlot = 0,
       stoppedRun = false;
     const gesture = panelGesture();
+    const activation = activationGesture();
     const prompt = $("livePrompt");
-    let resolvePrompt;
+    let resolvePrompt, padConfirmation;
     const notice = $("notice");
     let noticeUntil = 0,
       transitioned = false;
@@ -2091,6 +2188,7 @@
     }
     function stop(message, keepLive = false) {
       ++epoch;
+      activation.reset();
       finishPrompt(false);
       const wasLive = live;
       live = live && keepLive === true;
@@ -2189,10 +2287,19 @@
         t("Hold ", "Удерживайте ") +
         layout.sticks +
         t(" for 0.8 s to switch modes.", " 0,8 с для смены режима.");
-      $("panelHelp").textContent = t(
-        "Double-click " + layout.sticks + " to collapse or expand the panel.",
-        "Свернуть или развернуть панель - дважды нажмите " + layout.sticks + ".",
-      );
+      const combo = (i) => layout.buttons[i] + " + " + layout.buttons[i + 6];
+      const sides = combo(4) + t(" or ", " или ") + combo(5);
+      $("panelHelp").textContent =
+        (demo || name === starter
+          ? ""
+          : t(
+              "To enable live tips, hold " + sides + " for 1.2 s. ",
+              "Для включения отправки держите " + sides + " 1,2 с. ",
+            )) +
+        t(
+          "Double-click " + layout.sticks + " to collapse or expand the panel.",
+          "Свернуть или развернуть панель - дважды нажмите " + layout.sticks + ".",
+        );
       $("pauseHelp").textContent =
         t("Press ", "") +
         layout.banks[1] +
@@ -2997,6 +3104,7 @@
       $,
       () => {
         gesture.reset();
+        activation.reset();
         if (live || arming || active || busy || machine?.pending)
           stop(t("Test · controls reset", "Тест · управление сброшено"));
         else machine?.reset();
@@ -3005,6 +3113,54 @@
       fullscreenChanged,
     );
     const selector = $("language");
+    click("applyAutoLimit", async () => {
+      const input = $("autoLimit");
+      const button = $("applyAutoLimit");
+      if ($("appearance").hidden || live || busy || button.disabled) return;
+      const value = input.valueAsNumber;
+      if (!validLimit(value)) {
+        $("autoError").textContent = t(
+          "Enter a whole number from 0 to 999999.",
+          "Введите целое число от 0 до 999999.",
+        );
+        input.focus();
+        return;
+      }
+      const previous = Number(input.defaultValue);
+      button.disabled = input.disabled = true;
+      try {
+        await session.exclusive(() => {
+          if (
+            disposed ||
+            room() !== name ||
+            $("appearance").hidden ||
+            !focused() ||
+            live ||
+            busy ||
+            previous !== readAutoLimit()
+          )
+            throw Error(
+              t(
+                "Reopen settings and check the threshold.",
+                "Откройте настройки заново и проверьте порог.",
+              ),
+            );
+          saveConfig([[autoLimitKey, value, previous]]);
+        });
+        if (disposed) return;
+        view.settings(false);
+        render();
+        $("view").focus({ preventScroll: true });
+        status(
+          t("Auto profile threshold saved · ", "Порог автопрофилей сохранён · ") +
+            tokenCount(value),
+        );
+      } catch (e) {
+        $("autoError").textContent = e.message;
+      } finally {
+        button.disabled = input.disabled = false;
+      }
+    });
     selector.value = language;
     selector.onchange = (event) => {
       const next = selector.value;
@@ -3039,9 +3195,11 @@
       $("yamlFile").value = "";
     }
     function snapshotConfig() {
+      const autoLimit = readAutoLimit();
       return {
         language: readLanguage(),
-        profiles: load(),
+        autoLimit,
+        profiles: load(autoLimit),
         controls: loadControls(),
         layout: preference(GM_getValue(layoutKey, "auto")),
         panel: GM_getValue("panelView.v1", view.current()),
@@ -3096,6 +3254,15 @@
         if (incoming.language)
           preview.push(t("Language · ", "Язык · ") + languageNames[incoming.language]);
         let replace = false;
+        if (incoming.autoLimit !== undefined) {
+          if (incoming.autoLimit > before.autoLimit) replace = true;
+          preview.push(
+            t("Auto profiles · no confirmation up to ", "Автопрофили · без подтверждения до ") +
+              tokenCount(before.autoLimit) +
+              " → " +
+              tokenCount(incoming.autoLimit),
+          );
+        }
         if (incoming.controls) {
           const { limit, strength } = incoming.controls;
           if (before.controls.limit && (!limit || limit > before.controls.limit)) replace = true;
@@ -3194,6 +3361,8 @@
             );
           const updates = [];
           if (incoming.language) updates.push([languageKey, incoming.language, before.language]);
+          if (incoming.autoLimit !== undefined)
+            updates.push([autoLimitKey, incoming.autoLimit, before.autoLimit]);
           if (incoming.controls) updates.push([controlsKey, incoming.controls, before.controls]);
           if (incoming.layout) updates.push([layoutKey, incoming.layout, before.layout]);
           if (incoming.panel) updates.push(["panelView.v1", incoming.panel, before.panel]);
@@ -3203,6 +3372,7 @@
           configFile({
             profiles: merged,
             language: incoming.language ?? before.language,
+            autoLimit: incoming.autoLimit ?? before.autoLimit,
             controls: incoming.controls ?? before.controls,
             panel: incoming.panel ?? before.panel,
             layout: incoming.layout ?? before.layout,
@@ -3584,13 +3754,16 @@
     function finishPrompt(accepted) {
       const resolve = resolvePrompt;
       if (!resolve) return;
+      padConfirmation = undefined;
       resolvePrompt = undefined;
       if (prompt.open) prompt.close();
       resolve(accepted);
     }
     click("cancelLive", () => finishPrompt(false));
+    const canActivate = (fromPad) =>
+      view.canArm() || (fromPad && view.hiddenPanel() && view.controlsReady());
     click("confirmLive", () =>
-      finishPrompt(prompt.open && visible(prompt) && view.canArm() && focused()),
+      finishPrompt(prompt.open && visible(prompt) && canActivate(!!padConfirmation) && focused()),
     );
     prompt.oncancel = (e) => {
       e.preventDefault();
@@ -3599,21 +3772,55 @@
     prompt.onclose = () => {
       if (!prompt.open) finishPrompt(false);
     };
-    function askToEnable(limit) {
+    function confirmOnPad(now, pad) {
+      // A controller must never confirm a scrolled-out recipient or threshold.
+      const dialog = prompt.getBoundingClientRect();
+      const top = $("liveTitle").getBoundingClientRect().top;
+      const bottom = $("padPrompt").getBoundingClientRect().bottom;
+      if (top < Math.max(0, dialog.top) || bottom > Math.min(innerHeight, dialog.bottom))
+        return abort();
+      const { step, bumper, start } = padConfirmation;
+      const state = step(now, pad.buttons);
+      if (state === "cancel") return stop(t("Activation cancelled", "Включение отменено"));
+      if (state === "accept") return finishPrompt(true);
+      const key = layout.buttons[bumper];
+      const message =
+        state === "release"
+          ? t("Release both buttons", "Отпустите обе кнопки")
+          : state === "ready"
+            ? t(
+                "To enable, hold " + key + " alone for 1 s",
+                "Для включения держите только " + key + " 1 с",
+              )
+            : t("Keep holding " + key, "Держите " + key);
+      const line = message + " · " + Math.ceil((10000 - (now - start)) / 1000) + t(" s", " с");
+      if ($("padPrompt").textContent !== line) $("padPrompt").textContent = line;
+    }
+    function askToEnable(limit, bumper) {
       $("liveRoom").textContent = name;
       $("liveLimit").textContent = limit;
       $("liveBudget").textContent = $("budget").textContent;
+      $("padPrompt").hidden = !bumper;
+      if (bumper) {
+        const start = performance.now();
+        padConfirmation = { bumper, start, step: activationConfirmation(bumper, start) };
+        $("padPrompt").textContent = t("Release both buttons", "Отпустите обе кнопки");
+      }
       prompt.showModal();
+      prompt.scrollTop = 0;
       $("cancelLive").focus({ preventScroll: true });
       return new Promise((resolve) => {
         resolvePrompt = resolve;
       });
     }
-    async function toggleLive() {
-      if (demo || name === starter || !view.canArm()) return;
+    async function toggleLive(bumper) {
+      if (demo || name === starter || !canActivate(!!bumper)) return;
       $("updates").open = false;
       if (live) return stop(t("Live tips disabled", "Отправка выключена"));
       if (arming) return;
+      activation.reset();
+      gesture.reset();
+      machine?.reset();
       arming = true;
       try {
         if (busy || !machine || !padKey || !focused() || !receiver(name) || !usable())
@@ -3649,7 +3856,7 @@
             t(".", " включительно.")
           : t("Every amount requires confirmation.", "Каждая сумма требует подтверждения.");
         const chat = inspectChat();
-        if (!(await askToEnable(limit)) || disposed || ticket !== epoch) return;
+        if (!(await askToEnable(limit, bumper)) || disposed || ticket !== epoch) return;
         await session.exclusive(() => {
           const current = inspectChat();
           if (
@@ -3658,7 +3865,7 @@
             busy ||
             padKey !== key ||
             !machine ||
-            !view.canArm() ||
+            !canActivate(!!bumper) ||
             !usable() ||
             !unchanged() ||
             readSpend() !== total ||
@@ -3961,6 +4168,7 @@
       }
     });
     const abort = () => {
+      activation.reset();
       gesture.reset();
       if (stoppedRun && !active && !live && !arming) {
         machine?.reset();
@@ -4020,7 +4228,10 @@
       if (disposed) return;
       try {
         view.refreshTarget();
-        if (resolvePrompt && (!focused() || !view.canArm() || !receiver(name) || !visible(prompt)))
+        if (
+          resolvePrompt &&
+          (!focused() || !canActivate(!!padConfirmation) || !receiver(name) || !visible(prompt))
+        )
           abort();
         const screenChange = transitioned;
         transitioned = false;
@@ -4030,7 +4241,18 @@
           nextRefresh = now + 500;
           try {
             if (live) checkBudget();
-            else if (!arming && $("sessionEditor").hidden) refreshBudget();
+            else if (!arming && $("sessionEditor").hidden) {
+              refreshBudget();
+              if (
+                profile?.vibe &&
+                profile.limit !== readAutoLimit() &&
+                !$("panel").hidden &&
+                !$("config").open &&
+                !$("toyPaste").open &&
+                !busy
+              )
+                render();
+            }
           } catch (e) {
             stop(e.message);
             $("budget").textContent = e.message;
@@ -4040,6 +4262,7 @@
         const pad = readPad();
         const current = identity(pad);
         if (current !== padKey) {
+          activation.reset();
           gesture.reset();
           if (padKey || live) abort();
           else machine?.reset();
@@ -4077,6 +4300,42 @@
         const available = canRead && now >= cooldown;
         const canToggle = canRead && usable(true);
         const ready = available && canToggle;
+        if (resolvePrompt && padConfirmation) {
+          if (!pad || !usable()) abort();
+          else confirmOnPad(performance.now(), pad);
+        }
+        if (
+          !ready ||
+          live ||
+          demo ||
+          name === starter ||
+          !machine ||
+          machine.pending ||
+          main.classList.contains("mini") ||
+          !canActivate(true)
+        )
+          activation.reset();
+        else {
+          const holding = activation.holdingSince !== undefined;
+          const bumper = activation.step(now, pad.buttons);
+          if (activation.holdingSince !== undefined) {
+            gesture.reset();
+            machine.reset();
+            const percent = Math.floor((now - activation.holdingSince) / 120) * 10;
+            status(
+              t("Hold to review live tips · ", "Держите для проверки отправки · ") + percent + "%",
+            );
+            requestAnimationFrame(frame);
+            return;
+          }
+          if (bumper) {
+            status(t("Check the room and threshold", "Проверьте комнату и порог"));
+            void toggleLive(bumper);
+            requestAnimationFrame(frame);
+            return;
+          }
+          if (holding) status(t("Activation cancelled", "Включение отменено"));
+        }
         // Stopping live mode must also work during a pending confirmation
         // and during the short cooldown immediately after a tip.
         if (!canToggle || (!live && (machine?.pending || !available))) gesture.reset();

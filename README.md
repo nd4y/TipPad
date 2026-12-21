@@ -19,7 +19,9 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 
 [Install Stable](https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js) (default) with [Violentmonkey](https://violentmonkey.github.io/). For early testing, choose [Beta](https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js). Keep one copy enabled. Violentmonkey checks the selected channel when automatic updates are on. For an older installation, open the desired link once and confirm replacement. See [switching channels](docs/en/guide.md#updates).
 
-**TipPad 1.12.0 can [set up a room profile automatically](docs/en/guide.md#automatic-room-profiles).** Open a room with VibeMate and leave its widget closed. When the room's menu loads, look for **Auto profile · VibeMate** above the buttons. Check the assignments in **Profiles** and try them in **TEST**. The automatic profile requires confirmation for every tip. Setup leaves live sending off.
+**TipPad 1.13.0 changes the default for [automatic room profiles](docs/en/guide.md#automatic-room-profiles).** Once you enable **LIVE**, tips up to and including **15 tokens** can go through without a second confirmation. This also applies to cached automatic profiles. To confirm every tip, open **Panel settings** → **Auto profiles**, set **Send without confirmation up to** to **0** and select **Apply**. Manually saved profiles keep their own thresholds.
+
+Open a room with VibeMate. You can leave the widget closed. When the room's menu loads, look for **Auto profile · VibeMate** above the buttons. Check the assignments in **Profiles** and try them in **TEST**. Setup leaves live sending off.
 
 TipPad keeps the 64 most recent VibeMate menus locally. If you see **Saved menu**, verify the amounts against the room. Manually saved and imported profiles take priority, as do profiles with saved sequences. If automatic assignments change, TipPad returns to **TEST**.
 
@@ -28,14 +30,18 @@ If no menu is available, open **Profiles**, select **demo_room**, choose **Copy 
 **TipPad sends tips only through public room chat.** It enters the [Chaturbate command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is the number of tokens, and clicks the site's chat send button once. It never falls back to the tip form or retries a command. If the result is unclear, check your balance before doing anything else.
 
 1. Stay in **TEST** to practice without spending. Open public chat, leave the message box empty and select **Check chat**. This check types and sends nothing.
-2. To spend tokens, select **Enable live tips**. In TipPad, check the recipient, confirmation threshold and session limit. Select **Enable** and look for **LIVE**, or select **Cancel** to stay in **TEST**.
+2. To spend tokens, select **Enable live tips** or use the [one-handed controller gesture](docs/en/guide.md#enable-live-tips-with-one-hand). Check the recipient, confirmation threshold and session limit. Select **Enable** and look for **LIVE**, or select **Cancel** to stay in **TEST**.
 3. When you copy the sample, its threshold of 15 tokens applies to a single tip or the entire sequence. Set the room threshold to 0 to confirm every action. Outside fullscreen, press Esc to turn off live sending. Read the [chat instructions](docs/en/guide.md#check-chat-and-enable-live-tips) before enabling payments.
+
+### Enable live tips with one hand
+
+In **TEST**, press the shoulder button and click the stick on the same side. Hold **LB + LS** or **RB + RS** on Xbox (**L1 + L3** or **R1 + R3** on PlayStation) for **1.2 seconds**. When the dialog appears, release both buttons and check the room, threshold and session limit. Hold **only the same shoulder button** for **1 second** to confirm. Another button or a 10-second timeout cancels the request.
 
 ## Toys
 
 Open [**Toys**](docs/en/guide.md#toys) to compare token costs per minute, even without a room profile. TipPad can also read recognizable public chat notices and broadcaster messages locally or use a menu you paste. These options work without VibeMate.
 
-Select **Preview profile** to review up to 12 single-tip amounts. Saving replaces all 12 assignments and keeps the room's threshold and sequences. This makes the profile manual. A new profile created here requires confirmation for every action and starts with no sequences. The menu and countdown cannot confirm a payment or a device response.
+Select **Preview profile** to review up to 12 single-tip amounts. Saving replaces all 12 assignments and keeps the room's threshold and sequences. This makes the profile manual. A new manual profile created here requires confirmation for every action and starts with no sequences. The menu and countdown cannot confirm a payment or a device response.
 
 ## Session controls
 
@@ -53,15 +59,15 @@ Drag the dotted header to move the panel, or focus the header and use the arrow 
 
 The panel is hidden by default when the player goes fullscreen. To keep it visible, turn on **Show in fullscreen player** under **Panel settings**.
 
-**Live sending can stay on even when the panel is hidden.** Enable it before going fullscreen or directly in the player if the TipPad panel is visible. In fullscreen with a visible panel, **Alt+Y** opens the confirmation in **TEST** or turns off sending in **LIVE**. Entering or leaving fullscreen keeps your sending mode and stops the current sequence. With the panel hidden, a short prompt shows the mode, amount and any confirmation request. To turn off live sending, double-click the same stick. The browser may intercept Esc. See [fullscreen controls](docs/en/guide.md#fullscreen-player).
+**Live sending can stay on even when the panel is hidden.** The [controller gesture](docs/en/guide.md#enable-live-tips-with-one-hand) works even with the panel hidden in fullscreen. Only confirm if you can see the dialog. If you collapsed the panel to **+**, expand it first. In fullscreen with a visible panel, **Alt+Y** opens the confirmation in **TEST** or turns off sending in **LIVE**. Entering or leaving fullscreen keeps your sending mode and stops the current sequence. With the panel hidden, a short prompt shows the mode, amount and any confirmation request. To turn off live sending, double-click the same stick. The browser may intercept Esc. See [fullscreen controls](docs/en/guide.md#fullscreen-player).
 
 **Mini** keeps the current sending mode. The minus button collapses the panel to a small, movable TipPad button. Press **+** to expand it. If you drag the panel, open **Panel settings** or collapse the panel, live sending turns off and stays off until you enable it again.
 
 ## Transfer settings
 
-In the full panel, select **Import / export**. Before importing, choose **Export YAML** to back up all saved profiles, the interface language, controller layout, panel settings, session limit and vibration preferences to a local file. Keep it private. It contains room names and amounts. The export includes available automatic profiles as ordinary assignments. After import, these assignments take priority over new menus. The file excludes menu history, device status, the session total and the tab lock.
+In the full panel, select **Import / export**. Before importing, choose **Export YAML** to back up all saved profiles, the interface language, controller layout, panel settings, automatic profile threshold, session limit and vibration preferences to a local file. Keep it private. It contains room names and amounts. The export includes available automatic profiles as ordinary assignments. After import, these assignments take priority over new menus. The file excludes menu history, device status, the session total and the tab lock.
 
-To [import settings](docs/en/guide.md#transfer-settings), click **Choose YAML** and review the changes. If prompted, approve profile replacements or changes that raise or remove the session limit. Select **Import**. Live sending stays off. Check the practice mode indicator and the amounts, then reload other room tabs.
+To [import settings](docs/en/guide.md#transfer-settings), click **Choose YAML** and review the changes. Check the box only if you approve the proposed profile replacements, a higher automatic profile threshold or a raised or removed session limit. Select **Import**. Live sending stays off. Check the practice mode indicator and the amounts, then reload other room tabs.
 
 ## Project status
 

@@ -39,7 +39,7 @@ assert.throws(() => stamp(src.replace("// @updateURL", "// @downloadURL"), "1.3.
 console.log("Stable/Beta metadata, versions and shared userscript identity passed");
 const core = vm.runInNewContext(
   src.slice(0, src.indexOf("const demo =")) +
-    "return {controller,panelGesture,original,valid,plan,examples,patternsFor,preference,chooseLayout}; })();",
+    "return {controller,panelGesture,activationGesture,activationConfirmation,original,valid,plan,examples,patternsFor,preference,chooseLayout}; })();",
 );
 const amounts = [2, 5, 20, 25, 3, 6, 9, 12, 10, 30, 40, 60];
 assert.deepEqual(
@@ -129,7 +129,9 @@ function gamepadButtons(ids) {
 
 // Each segment is [duration in ms, ...held buttons]. Record every triggering frame.
 function gestureTimes(...segments) {
-  const gesture = core.panelGesture();
+  return runGesture(core.panelGesture(), segments);
+}
+function runGesture(gesture, segments) {
   const fired = [];
   let now = 0;
   for (const segment of segments) {
@@ -149,6 +151,57 @@ function gestureTimes(...segments) {
   }
   return fired;
 }
+for (const bumper of [4, 5]) {
+  const stick = bumper + 6,
+    other = bumper === 4 ? 5 : 4;
+  const both = [1500, bumper, stick];
+  const times = (...steps) => runGesture(core.activationGesture(), steps);
+  assert.deepEqual(times([180], both), [1380]);
+  for (const first of [bumper, stick]) assert.deepEqual(times([180], [250, first], both), [1630]);
+  for (const steps of [
+    [both],
+    [[100], both],
+    [[180], [1190, bumper, stick]],
+    [[180], [1500, bumper, other + 6]],
+    [[180], [1500, bumper, stick, 0]],
+    [[180], [900, stick], both],
+    [[180], [400, bumper, stick], "gap", both],
+    [[180], [400, bumper, stick], "reset", both],
+    [[180], [500, bumper, stick], [100, bumper], both],
+  ])
+    assert.deepEqual(times(...steps), [], JSON.stringify(steps));
+  const confirm = () => {
+    const step = core.activationConfirmation(bumper, 0);
+    return (ms, ...ids) => step(ms, gamepadButtons(ids));
+  };
+  const step = confirm();
+  assert.equal(step(50, bumper, stick), "release");
+  assert.equal(step(100, bumper), "release");
+  assert.equal(step(150), "release");
+  assert.equal(step(270), "ready");
+  for (let now = 300; now < 1300; now += 100) assert.equal(step(now, bumper), "hold");
+  assert.equal(step(1300, bumper), "accept");
+  for (const wrong of [
+    [100, bumper],
+    [200, other],
+    [200, bumper, stick],
+    [200, 0],
+    [280, bumper],
+  ]) {
+    const f = confirm();
+    f(0);
+    assert.equal(f(...wrong), "cancel");
+  }
+  const early = confirm();
+  early(0);
+  early(180, bumper);
+  assert.equal(early(350), "cancel");
+  const timeout = confirm();
+  assert.equal(timeout(0), "release");
+  for (let now = 200; now < 10000; now += 200) assert.equal(timeout(now), "ready");
+  assert.equal(timeout(10000), "cancel");
+}
+console.log("Left and right activation, interruption, deadline and neutral checks passed");
 for (const stick of [10, 11]) {
   for (const [first, pause, second, valid] of [
     [30, 50, 30, true],
@@ -1591,6 +1644,11 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await key([], 250);
   assert.match(await status(), /проверьте последнее списание/);
+  await key([4, 10], 550);
+  await page.keyboard.press("Escape");
+  await key([4, 10], 1000);
+  assert(await page.isHidden("#livePrompt"), "Esc cancels activation after a stopped sequence");
+  await key([], 250);
   // Esc must invalidate an in-flight authorisation even while the previous
   // stopped run's warning is still displayed.
   await page.click("#arm");
