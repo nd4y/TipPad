@@ -75,6 +75,12 @@ assert.equal(profilesOnly.layout, undefined);
 assert.equal(profilesOnly.panel, undefined);
 assert.equal(profilesOnly.controls, undefined);
 assert.equal(profilesOnly.language, undefined);
+assert.equal(profilesOnly.autoLimit, undefined);
+for (const autoLimit of [0, 15, 999999]) {
+  const source = writeConfig({ ...config, autoLimit });
+  assert.equal(yaml.parse(source).autoLimit, autoLimit);
+  assert.equal(readConfig(source).autoLimit, autoLimit);
+}
 for (const language of ["en", "ru"]) {
   const file = writeConfig({ ...config, language });
   assert.equal(readConfig(file).language, language);
@@ -111,6 +117,10 @@ for (const [reason, edit] of [
   ["bad fullscreen flag", (d) => (d.panel.fullscreen = "false")],
   ["unknown panel field", (d) => (d.panel.armed = true)],
   ["negative budget", (d) => (d.controls.limit = -1)],
+  ["negative auto threshold", (d) => (d.autoLimit = -1)],
+  ["fractional auto threshold", (d) => (d.autoLimit = 1.1)],
+  ["oversize auto threshold", (d) => (d.autoLimit = 1000000)],
+  ["quoted auto threshold", (d) => (d.autoLimit = "15")],
   ["fractional budget", (d) => (d.controls.limit = 0.5)],
   ["oversize budget", (d) => (d.controls.limit = 1000000000)],
   ["bad strength", (d) => (d.controls.strength = 101)],
@@ -192,6 +202,7 @@ async function browserTest() {
         layout: GM_getValue("buttonLayout.v1"),
         panel: GM_getValue("panelView.v1"),
         controls: GM_getValue("controls.v1"),
+        autoLimit: GM_getValue("autoLimit.v1", 15),
       }));
       return { ...snapshot, profiles: new Map(snapshot.profiles) };
     };
@@ -222,6 +233,7 @@ async function browserTest() {
     const original = await download();
     const demo = yaml.parse(original);
     assert.equal(demo.language, "ru");
+    assert.equal(demo.autoLimit, 15);
     assert.deepEqual(demo.controls, {
       limit: 0,
       strength: 0,
@@ -254,6 +266,19 @@ async function browserTest() {
     assert(await page.isDisabled("#applyYaml"));
     assert.equal(await page.textContent("#preview"), "");
     assert.deepEqual(await state(), before, "a bad file must invalidate the previous preview");
+    await select(stringify({ ...demo, autoLimit: 0 }));
+    await page.waitForSelector("#applyYaml:enabled");
+    await apply();
+    assert.equal((await state()).autoLimit, 0);
+    await open();
+    await select(original);
+    await page.waitForSelector("#replaceYaml");
+    assert.match(await page.innerText("#preview"), /Автопрофили.+0.+15/);
+    assert(await page.isDisabled("#applyYaml"), "a higher threshold requires review");
+    await page.check("#replaceYaml");
+    await apply();
+    assert.equal((await state()).autoLimit, 15);
+    await open();
     await select(exported);
     await apply();
     const added = await state();
@@ -296,12 +321,13 @@ async function browserTest() {
     assert.deepEqual(merged.panel, panel);
     assert.equal(merged.layout, "ps");
 
-    // Fail after the final storage mutation so rollback must restore all five keys.
+    // Fail after the final storage mutation so rollback must restore all six keys.
     await open();
     await select(
       stringify({
         ...document,
         layout: "xbox",
+        autoLimit: 4,
         language: "en",
         controls: { ...controls, strength: 15 },
         panel: { ...panel, scale: 95 },
@@ -317,6 +343,7 @@ async function browserTest() {
     assert.deepEqual(restored.layout, merged.layout);
     assert.deepEqual(restored.panel, merged.panel);
     assert.deepEqual(restored.controls, merged.controls);
+    assert.equal(restored.autoLimit, 15);
     assert.equal(restored.language, "ru");
     assert.equal(await page.locator("article:visible h1").innerText(), "Проверка геймпада");
     assert(await page.isDisabled("#applyYaml"));
@@ -325,6 +352,7 @@ async function browserTest() {
     assert.deepEqual(final.panel, panel);
     assert.deepEqual(final.controls, controls);
     assert.equal(final.language, "ru");
+    assert.equal(final.autoLimit, 15);
     assert.equal(final.layout, "ps");
     assert.deepEqual(
       final.profiles.find((p) => p.room === "demo_room"),

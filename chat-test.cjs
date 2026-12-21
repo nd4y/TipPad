@@ -26,7 +26,7 @@ function setup(kind) {
       mapping: "standard",
       index: 0,
       buttons: Array.from({ length: 17 }, (_, i) => {
-        const pressed = !i && !!window.down;
+        const pressed = (!i && !!window.down) || window.keys?.includes(i) || false;
         return { pressed, value: +pressed };
       }),
     },
@@ -127,6 +127,76 @@ async function run(page) {
     await page.waitForTimeout(135);
     await page.evaluate(() => (window.down = false));
   }
+  const keys = (...ids) =>
+    page.evaluate((buttons) => {
+      window.keys = buttons;
+    }, ids);
+  async function startGesture(bumper) {
+    await page.waitForTimeout(260);
+    await keys(bumper, bumper + 6);
+    await page.waitForSelector("#padPrompt");
+    assert.equal(await page.innerText("#liveRoom"), "sample_room");
+    assert.match(await page.innerText("#liveLimit"), /15/);
+    await keys();
+    await page
+      .locator("#padPrompt")
+      .filter({ hasText: /To enable/ })
+      .waitFor();
+    await page.waitForTimeout(250);
+  }
+  for (const bumper of [4, 5]) {
+    await load("textarea");
+    const before = await state();
+    if (bumper === 5) {
+      await page.click('[data-layout="ps"]');
+      await page.click("#view");
+      await page.uncheck("#fullscreen");
+      await page.click("#doneView");
+      await page.evaluate(() =>
+        document.body.appendChild(document.createElement("video")).requestFullscreen(),
+      );
+      await page.waitForSelector("main", { state: "hidden" });
+    }
+    await startGesture(bumper);
+    assert.match(await page.innerText("#padPrompt"), bumper === 4 ? /LB/ : /R1/);
+    await keys(bumper === 4 ? 5 : 4);
+    await page.waitForSelector("#livePrompt", { state: "hidden" });
+    assert.equal(await page.textContent("#mode"), "TEST");
+    await keys();
+    await startGesture(bumper);
+    await keys(bumper);
+    await page.waitForTimeout(350);
+    assert.equal(await page.textContent("#mode"), "TEST");
+    await page.locator("#mode").filter({ hasText: "LIVE" }).waitFor({ state: "attached" });
+    await keys(bumper, bumper === 4 ? 13 : 0);
+    await page.waitForTimeout(180);
+    await keys();
+    await page.waitForTimeout(250);
+    assert.deepEqual(await state(), before, "activation must consume held buttons");
+    if (bumper === 5) {
+      assert.match(await page.innerText("#noticeMode"), /LIVE/);
+      await page.evaluate(() => document.exitFullscreen());
+    }
+    await page.click("#arm");
+    await mode("TEST");
+  }
+  await load("textarea");
+  await startGesture(4);
+  await page.evaluate(() => {
+    navigator.getGamepads = () => [];
+  });
+  await page.waitForSelector("#livePrompt", { state: "hidden" });
+  assert.equal(await page.innerText("#mode"), "TEST");
+  assert.deepEqual(await state(), { value: "", inputs: [], sent: [], spent: 0 });
+  await load("textarea");
+  await startGesture(4);
+  await page.evaluate(
+    () =>
+      (document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "other_room"),
+  );
+  await page.waitForSelector("#livePrompt", { state: "hidden" });
+  assert.equal(await page.innerText("#mode"), "TEST");
+  assert.deepEqual(await state(), { value: "", inputs: [], sent: [], spent: 0 });
   for (const kind of [
     "pm",
     "secondChat",

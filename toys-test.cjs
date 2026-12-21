@@ -58,6 +58,12 @@ function setup({ language, saved, restored }) {
   ];
   const chat = document.querySelector(".ChatTabContents");
   window.chatEvents = [];
+  window.commands = [];
+  chat.querySelector('[data-testid="send-button"]').addEventListener("click", () => {
+    const input = chat.querySelector('[data-testid="chat-input"]');
+    window.commands.push(input.value);
+    input.value = "";
+  });
   for (const event of ["click", "input"]) {
     chat.addEventListener(event, () => window.chatEvents.push(event), true);
   }
@@ -199,12 +205,13 @@ async function run(page) {
       String(last),
       ...Array(6).fill("–"),
     ]);
-    assert.equal(await page.locator("#grid span.ask").count(), 6);
+    assert.deepEqual(await page.locator("#grid span.free").allTextContents(), ["1", "15"]);
+    assert.equal(await page.locator("#grid span.ask").count(), 4);
     assert.equal(await page.locator("#grid span.off").count(), 6);
     assert.equal(await page.innerText("#mode"), language === "ru" ? "ТЕСТ" : "TEST");
     assert.match(
       await page.innerText("#summary"),
-      language === "ru" ? /Все суммы требуют подтверждения/ : /All amounts require confirmation/,
+      language === "ru" ? /До 15 ток\. включительно/ : /Tips up to 15 tokens/,
     );
     assert.equal(await page.evaluate(() => window.profileWrites), 0);
     assert.equal(await saved(), undefined);
@@ -595,6 +602,96 @@ async function run(page) {
   await page.waitForTimeout(1650);
   assert(await page.isHidden("#autoProfile"));
   await noTips();
+
+  // The automatic threshold is inclusive and independent of manual room limits.
+  const mode = (text) => page.locator("#mode").filter({ hasText: text }).waitFor();
+  async function setAutoLimit(before, value) {
+    await page.click("#view");
+    assert.equal(await page.inputValue("#autoLimit"), String(before));
+    await page.fill("#autoLimit", String(value));
+    await page.click("#applyAutoLimit");
+    await page.waitForSelector("#autoLimit", { state: "hidden" });
+    assert.equal(await page.evaluate(() => GM_getValue("autoLimit.v1")), value);
+    await mode("TEST");
+  }
+  async function armAuto(limit) {
+    await page.waitForSelector("#autoProfile");
+    await page.click("#arm");
+    assert.equal(
+      await page.innerText("#liveLimit"),
+      limit
+        ? `No confirmation for tips up to ${limit} tokens.`
+        : "Every amount requires confirmation.",
+    );
+    await page.click("#confirmLive");
+    await mode("LIVE");
+  }
+  async function tap(index, result) {
+    await page.waitForTimeout(280);
+    await page.evaluate((button) => (window.button = button), index);
+    await page.waitForTimeout(135);
+    await page.evaluate(() => (window.button = null));
+    await page.locator("#status").filter({ hasText: result }).waitFor();
+  }
+  async function checkAttempts(commands, spent) {
+    const observed = await page.evaluate(() => ({
+      commands: window.commands,
+      events: window.chatEvents,
+      widgetClicks: window.widgetClicks,
+      spent: GM_getValue("sessionSpend.v1", 0),
+      draft: document.querySelector('[data-testid="chat-input"]').value,
+    }));
+    assert.deepEqual(observed, {
+      commands,
+      events: commands.flatMap(() => ["input", "click"]),
+      widgetClicks: 0,
+      spent,
+      draft: "",
+    });
+  }
+  await load(emptyRoom);
+  await page.evaluate(addHiddenWidget, "sample_room");
+  await page
+    .locator("lvs-content-ui .tip-widget__rule-main")
+    .nth(2)
+    .evaluate((el) => (el.textContent = "16"));
+  await page.locator("#grid span.ask").filter({ hasText: /^16$/ }).waitFor();
+  await armAuto(15);
+  await tap(1, /Sent \/tip to chat/);
+  await checkAttempts(["/tip 15"], 15);
+  await page.waitForTimeout(850); // Allow the post-tip cooldown to finish.
+  await tap(2, /16 tokens.*Tap /);
+  await checkAttempts(["/tip 15"], 15);
+  await page.keyboard.press("Escape");
+  await mode("TEST");
+  await setAutoLimit(15, 16);
+  assert.deepEqual(await page.locator("#grid span.free").allTextContents(), ["1", "15", "16"]);
+  assert.equal(await saved(), undefined);
+
+  // Reload without the widget. The saved mapping must use the new global setting.
+  await load({ ...emptyRoom, reload: true });
+  await armAuto(16);
+  await tap(2, /Sent \/tip to chat/);
+  await checkAttempts(["/tip 16"], 31);
+  await page.click("#arm");
+  await mode("TEST");
+  await setAutoLimit(16, 0);
+  await load({ ...emptyRoom, reload: true });
+  assert.equal(await page.locator("#grid span.ask").count(), 6);
+  await armAuto(0);
+  await tap(0, /1 token.*Tap /);
+  await page.keyboard.press("Escape");
+  await mode("TEST");
+  await checkAttempts([], 31);
+  assert.equal(await saved(), undefined);
+
+  await load({ ...emptyRoom, reload: true, saved: profile });
+  await setAutoLimit(0, 5);
+  assert(await page.isHidden("#autoProfile"));
+  assert.match(await page.innerText("#summary"), /Tips up to 23 tokens/);
+  assert.deepEqual(await page.locator("#grid span.free").allTextContents(), ["2", "15"]);
+  assert.deepEqual(await saved(), profile);
+  await checkAttempts([], 31);
 }
 
 async function test() {
