@@ -19,7 +19,11 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 
 [Install Stable](https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js) (default) with [Violentmonkey](https://violentmonkey.github.io/). For early testing, choose [Beta](https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js). Keep one copy enabled. Violentmonkey checks the selected channel when automatic updates are on. For an older installation, open the desired link once and confirm replacement. See [switching channels](docs/en/guide.md#updates).
 
-Reload the room. Open **Profiles**, select **demo_room**, choose **Copy profile**, check the room name, edit the amounts and select **Save**. The example template cannot send tips. You can also [create a profile from the room menu](docs/en/guide.md#toys).
+**TipPad 1.12.0 can [set up a room profile automatically](docs/en/guide.md#automatic-room-profiles).** Open a room with VibeMate and leave its widget closed. When the room's menu loads, look for **Auto profile · VibeMate** above the buttons. Check the assignments in **Profiles** and try them in **TEST**. The automatic profile requires confirmation for every tip. Setup leaves live sending off.
+
+TipPad keeps the 64 most recent VibeMate menus locally. If you see **Saved menu**, verify the amounts against the room. Manually saved and imported profiles take priority, as do profiles with saved sequences. If automatic assignments change, TipPad returns to **TEST**.
+
+If no menu is available, open **Profiles**, select **demo_room**, choose **Copy profile**, check the room name, edit the amounts and select **Save**. The example template cannot send tips. You can also [create a profile from the room menu](docs/en/guide.md#toys).
 
 **TipPad sends tips only through public room chat.** It enters the [Chaturbate command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is the number of tokens, and clicks the site's chat send button once. It never falls back to the tip form or retries a command. If the result is unclear, check your balance before doing anything else.
 
@@ -29,9 +33,9 @@ Reload the room. Open **Profiles**, select **demo_room**, choose **Copy profile*
 
 ## Toys
 
-TipPad 1.11.0 adds [**Toys**](docs/en/guide.md#toys). Open it even before creating a room profile. TipPad reads recognizable public chat notices and broadcaster messages locally. VibeMate is optional. You can also paste a menu to compare token costs per minute.
+Open [**Toys**](docs/en/guide.md#toys) to compare token costs per minute, even without a room profile. TipPad can also read recognizable public chat notices and broadcaster messages locally or use a menu you paste. These options work without VibeMate.
 
-Select **Preview profile** to review up to 12 single-tip amounts. Saving and confirming replaces all 12 assignments while keeping the room's threshold and sequences. A new profile created here requires confirmation for every action and starts with no sequences. The menu and countdown cannot confirm a payment or a device response.
+Select **Preview profile** to review up to 12 single-tip amounts. Saving replaces all 12 assignments and keeps the room's threshold and sequences. This makes the profile manual. A new profile created here requires confirmation for every action and starts with no sequences. The menu and countdown cannot confirm a payment or a device response.
 
 ## Session controls
 
@@ -55,7 +59,7 @@ The panel is hidden by default when the player goes fullscreen. To keep it visib
 
 ## Transfer settings
 
-In the full panel, select **Import / export**. Before importing, choose **Export YAML** to back up all saved profiles, the interface language, controller layout, panel settings, session limit and vibration preferences to a local file. Keep it private. It contains room names and amounts. The current session total and tab lock stay out of the file.
+In the full panel, select **Import / export**. Before importing, choose **Export YAML** to back up all saved profiles, the interface language, controller layout, panel settings, session limit and vibration preferences to a local file. Keep it private. It contains room names and amounts. The export includes available automatic profiles as ordinary assignments. After import, these assignments take priority over new menus. The file excludes menu history, device status, the session total and the tab lock.
 
 To [import settings](docs/en/guide.md#transfer-settings), click **Choose YAML** and review the changes. If prompted, approve profile replacements or changes that raise or remove the session limit. Select **Import**. Live sending stays off. Check the practice mode indicator and the amounts, then reload other room tabs.
 

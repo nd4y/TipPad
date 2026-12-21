@@ -73,24 +73,44 @@ Keep the room tab focused and the same controller connected. TipPad still needs 
 
 ## Choose a room profile
 
-The script starts in practice mode and checks the visible room name against the URL. If either is missing, the panel may stay hidden. Open the standard split chat layout. To start with the sample, open **Profiles**, select **demo_room** and choose **Copy profile**. Check the recipient, edit the threshold and select **Save**. You can also [create a profile from the room menu](#toys). Set a slot to 0 to disable it. A threshold of 0 requires confirmation for every nonzero action.
+TipPad starts in **TEST** and checks the visible room name against the page address. If either is missing, the panel may stay hidden. Open the standard split chat layout. If you use VibeMate, check for an [automatic room profile](#automatic-room-profiles) first.
+
+To start with the sample, open **Profiles**, select **demo_room** and choose **Copy profile**. Check the recipient, edit the threshold and select **Save**. You can also [create a profile from the room menu](#toys). Set a slot to 0 to disable it. A threshold of 0 requires confirmation for every nonzero action.
 
 Violentmonkey stores room names, amounts, labels, thresholds and patterns with this script. Deleting a profile removes its entry from script storage. The practice template is reserved. Demo edits only last until you reload the local page.
+
+## Automatic room profiles
+
+![Automatic VibeMate profile with single-tip amounts in practice mode](../images/auto-room-en.png)
+
+1. With TipPad 1.12.0 installed, open a room with VibeMate. You can leave its widget closed. Once TipPad detects a complete menu for that room, it creates and selects a profile unless you already have one that takes priority.
+2. Look for **Auto profile · VibeMate** above the button grid. Open **Profiles** to review the room and amounts. TipPad assigns the 12 lowest available amounts in ascending order and disables any empty slots. The confirmation threshold starts at 0 and there are no sequences.
+3. Try the buttons in **TEST**. Automatic setup never sends a tip. To spend tokens, you must still [enable live tips](#check-chat-and-enable-live-tips) and confirm. If the automatic assignments change, TipPad switches back to **TEST**. Check the new amounts before enabling live tips again.
+
+TipPad reads the VibeMate 1.6.2 widget's page elements, including hidden elements inside an open shadow DOM. The room name must match exactly. TipPad never clicks VibeMate controls. On a first visit, the widget may not have loaded a menu yet. Until there is one, use the sample profile or [read a menu in Toys](#toys).
+
+### Which profile takes priority
+
+Saving a profile manually, importing it or saving a sequence for the room keeps your assignments in place when a new VibeMate menu arrives. **Auto** in **Toys** only changes how TipPad reads the menu.
+
+TipPad caches the 64 most recent VibeMate menus locally. It can restore a profile after you close the widget, reload the page or return to the room. Look for the **Saved menu** label when using cached data. A remembered device name does not establish a current connection.
+
+To remove a profile and its cached menu, open **Profiles**, select the room, choose **Delete** and confirm. Automatic setup stays off for that room until the next visit. If VibeMate provides a matching menu then, TipPad can create a fresh profile.
 
 ## Toys
 
 ![Example room menu with reaction times and token costs](../images/toys-en.png)
 
-Open **Toys** in TipPad 1.11.0 to see which single tips match a room's reaction menu. You can view the menu without a room profile or VibeMate. Reading it does not send tips.
+Open **Toys** to see which single tips match a room's reaction menu. You can view the menu without a room profile or VibeMate. Reading it does not send tips.
 
-**Controller buttons still trigger single tips in this view.** Check the button labels next to each reaction. Try them in **TEST** first. In **LIVE**, a press can spend tokens under the usual confirmation rules. A new menu never changes saved assignments automatically.
+**Controller buttons still trigger single tips in this view.** Check the button labels next to each reaction. Try them in **TEST** first. In **LIVE**, a press can spend tokens under the usual confirmation rules. A change in the VibeMate menu can update automatic assignments. Profiles you save manually keep their assignments.
 
 ### Where the menu comes from
 
 TipPad reads text on the page locally. Menu detection makes no network requests and uploads no data.
 
 - **Public chat.** TipPad recognizes certain notices and messages from the broadcaster. It ignores regular viewer messages. A connection status lasts 90 seconds and a reaction menu lasts 10 minutes from detection. Older messages may already be on screen when you open the room.
-- **VibeMate 1.6.2.** When its panel is visible and names the current room, TipPad can read device names and basic reactions there. When the panel disappears, TipPad returns to chat.
+- **VibeMate 1.6.2.** TipPad can read device names and basic reactions from the widget even when it is closed, provided that its data is present and the room name matches. [Cached menus](#automatic-room-profiles) are marked separately.
 - **Saved profile.** If there is no menu, TipPad can display assignments that have a duration greater than zero. These entries provide no connection status.
 
 Check the source and the time since detection. That time tells you when TipPad saw the text. The event itself may be older. Without a reliable recent status, the connection remains **Unknown**. A menu alone cannot establish a connection. If a warning reports a menu change or a disconnect, review your assignments before tipping.
@@ -114,7 +134,7 @@ The rate in tokens per minute assumes one tip as soon as the previous reaction e
 
 1. If you want to keep the previous assignments, [export a YAML backup](#transfer-settings) first.
 2. Select **Preview profile**. An exact command takes priority over a range. For example, if `2` selects Wave and `2-10` selects Low, the first available Low amount is 3. TipPad uses the first available amount from each range and fills the slots with the 12 lowest amounts in ascending order. Unused slots are disabled.
-3. Review the amounts and labels. Select **Save** to replace all 12 single-tip assignments for this room. An existing profile keeps its threshold and sequences. A new profile created from the menu starts with a threshold of 0 (confirm every action) and no sequences. The saved profile is included in the usual YAML export.
+3. Review the amounts and labels. Select **Save** to replace all 12 single-tip assignments for this room. An existing profile keeps its threshold and sequences. A new profile created from the menu starts with a threshold of 0 (confirm every action) and no sequences. Saving makes this a manual profile and includes it in the usual YAML export.
 
 TipPad highlights the latest matching reaction and estimates the remaining time from the simulated tip in **TEST** or the chat command in **LIVE**. The timer receives no signal from the device. It cannot confirm a charge or physical response and never changes the amount, confirmation rules or session limit.
 
@@ -162,6 +182,8 @@ Across subdomains, TipPad also checks which tab owns live sending in the script'
 
 Open **Import / export** in the full panel. The file contains room names and amounts. Keep it private and use only synthetic data in bug reports. The file cannot enable live sending.
 
+The export includes available automatic profiles as ordinary button assignments. Importing them makes them manual profiles. Later VibeMate menus cannot overwrite those assignments. The YAML file excludes menu history and device status.
+
 The top-level YAML field `language` selects the interface language. Use `language: "en"` for English or `language: "ru"` for Russian. Older files without this field preserve your current language.
 
 The YAML field `panel.fullscreen` stores fullscreen visibility. When importing an older file without this field, TipPad keeps the current setting.
@@ -176,7 +198,7 @@ The YAML field `controls.limit` stores the session limit and `controls.strength`
 
 ## Send one tip
 
-The table shows the sample profile. If you saved a profile from **Toys**, use the amounts shown in your panel.
+The table shows the sample profile. If your room uses another profile, check the amounts displayed in TipPad.
 
 Use one side at a time. For the last two rows, hold the shoulder button or fully press the trigger before tapping a direction or face button. Release all controls between actions.
 
