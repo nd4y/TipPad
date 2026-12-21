@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.10.0
+// @version      1.11.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  One-handed gamepad tips and customizable sequences. Starts in test mode.
@@ -655,6 +655,270 @@
             ),
       );
     }
+  }
+
+  // Viewer-side observations are hints. None of these inputs can send a tip
+  // or change a saved binding. Only parse fixed, bounded formats.
+  const effects = [
+    ["Random time", /random\s*time|случайное время/i],
+    ["Random", /\brandom\b|рандом|случайн/i],
+    ["Earthquake", /\bearthquake\b|ступени|землетрясение/i],
+    ["Fireworks", /\bfireworks?\b|всплески|фейерверк/i],
+    ["Pulse", /\bpulse\b|импульс/i],
+    ["Wave", /\bwave\b|волна/i],
+    ["Ultra high", /\b(?:ultra[ -]?high|intense|ultra)\b|интенсивн|очень сильн/i],
+    ["High", /\b(?:high|powerful|strong)\b|сильн|мощн/i],
+    ["Medium", /\b(?:medium|tease|teasing)\b|средн|дразнящ/i],
+    ["Low", /\b(?:low|gentle|light)\b|нежн|слаб/i],
+  ];
+  function parseRule(raw) {
+    if (raw.length > 300 || /[;\r\n]/.test(raw)) return;
+    const line = raw
+      .replace(/^\s*(?:notice|уведомление)\s*:\s*/i, "")
+      .replace(/(?:^|\s):[a-z][\w-]*/gi, " ")
+      .replace(/^\s*-{3,}\s*/, "")
+      .replace(/[–—]/g, "-")
+      .replace(/^\s*level\s*\d+\s*[:.-]?\s*/i, "")
+      .trim();
+    const excluded = /\b(?:pause|clear|queue|control)\b|очеред|контрол|пауз/i.test(line);
+    if (/\b(?:goal|discount|off|bonus|free)\b|скидк/i.test(line)) return;
+    const reverse = line.match(
+      /(?:^|\s)(\d{1,6})\s*(?:tokens?|tk|токен[а-яё]*|ток\.?)\s*[.!]?\s*$/i,
+    );
+    const direct =
+      !reverse &&
+      line.match(
+        /^(?:tip\s*)?[\[(]?\s*(\d{1,6})(?:\s*(?:-|to\b|до)\s*(\d{1,6})|\s*(\+|plus\b))?(?=$|[\s|\])=:])/i,
+      );
+    const start = Number((direct || reverse)?.[1]);
+    const end = direct?.[3] ? 999999 : Number(direct?.[2] || start);
+    if (!whole(start, 999999) || !whole(end, 999999) || start > end) return;
+    const detail = reverse ? line.slice(0, reverse.index) : line.slice(direct[0].length);
+    if (/^\s*[-+]|^\s*(?:to|до)\s+\d/i.test(detail)) return;
+    if (excluded) return { start, end, excluded: true };
+    const hits = effects.filter(([, re]) => re.test(detail)).map(([label]) => label);
+    if (
+      (hits[0] === "Ultra high" && hits[1] === "High") ||
+      (hits[0] === "Random time" && hits[1] === "Random")
+    )
+      hits.splice(1, 1);
+    if (hits.length !== 1) return;
+    const effect = hits[0];
+    const variable = effect.startsWith("Random");
+    let minutes, secs;
+    const extra = detail.replace(
+      /(\d+)\s*(seconds?|secs?|s\b|секунд[ыау]?|сек|с(?![а-я])|minutes?|mins?|min\b|минут[уыа]?|мин)(?![a-zа-я])/gi,
+      (match, n, unit) => {
+        if (/^[mм]/i.test(unit)) minutes = minutes === undefined ? Number(n) : NaN;
+        else secs = secs === undefined ? Number(n) : NaN;
+        return " ";
+      },
+    );
+    if (
+      !variable &&
+      (/\d|[-+*/]/.test(extra.replace(/ultra-high/i, "")) ||
+        /[.,]\s*\d/.test(detail) ||
+        (minutes !== undefined && secs >= 60))
+    )
+      return;
+    const seconds = variable ? 0 : (minutes ?? 0) * 60 + (secs ?? 0);
+    if (!variable && !whole(seconds, 86400)) return;
+    return { start, end, label: effect, seconds };
+  }
+  function parseMenu(text) {
+    if (!text || text.length > 8192) return [];
+    const rows = text
+      .replace(/(?:^|\s)(?:lovense(?:\s+(?:levels|menu|toys))?|уровни)\s*:\s*/gi, "\n")
+      .split(/\r?\n|;|(?=\[\s*\d+\s*(?:to|-|–|tokens?))|(?=\bLevel\s*\d+\s*[-:]\s*Tip\b)/i);
+    if (rows.length > 100) return [];
+    return rows.map(parseRule).filter(Boolean);
+  }
+  function menuRules(rows) {
+    // Exact commands override ranges. Don't assign an overlapping range
+    // or compare a random duration as though it were a fixed price.
+    if (!rows.length || rows.length > 100) return [];
+    const blocked = rows
+      .filter((r) => r.excluded)
+      .map((r) => [r.start, r.end])
+      .sort((a, b) => a[0] - b[0]);
+    const rules = [
+      ...new Map(rows.filter((r) => !r.excluded).map((r) => [JSON.stringify(r), r])).values(),
+    ];
+    for (const r of rules) {
+      const exact = r.start === r.end;
+      if (
+        rules.some(
+          (o) => o !== r && (o.start === o.end) === exact && o.start <= r.end && o.end >= r.start,
+        )
+      )
+        return [];
+    }
+    const exact = new Set(rules.filter((r) => r.start === r.end).map((r) => r.start));
+    return rules
+      .map((r) => {
+        let amount = r.start;
+        const exceptions = blocked.filter(([a, b]) => a <= r.end && b >= r.start);
+        for (const [a, b] of exceptions) {
+          if (r.start !== r.end) while (exact.has(amount)) amount++;
+          if (amount >= a && amount <= b) amount = b + 1;
+        }
+        if (r.start !== r.end) while (exact.has(amount)) amount++;
+        return { ...r, amount, exceptions, rate: r.seconds ? (amount * 60) / r.seconds : 0 };
+      })
+      .filter((r) => r.amount <= r.end)
+      .sort((a, b) => a.amount - b.amount);
+  }
+  function ruleAt(rules, amount) {
+    return (
+      rules.find((r) => r.start === amount && r.end === amount) ||
+      rules.find(
+        (r) =>
+          r.start <= amount &&
+          amount <= r.end &&
+          !r.exceptions.some(([a, b]) => a <= amount && amount <= b),
+      )
+    );
+  }
+  function widgetMenu(name) {
+    const roots = [
+      document.querySelector("lvs-content-ui"),
+      document.fullscreenElement?.querySelector('[data-lvs-fullscreen-host="1"]'),
+    ];
+    const widgets = roots.flatMap((host) =>
+      host?.shadowRoot ? all(".tip-widget", host.shadowRoot) : [],
+    );
+    if (widgets.length !== 1) return;
+    const widget = widgets[0];
+    if (widget.querySelector(".tip-widget__title b")?.textContent.trim().toLowerCase() !== name)
+      return;
+    const names = all(".tip-widget__toy-status", widget)
+      .slice(0, 8)
+      .map((n) => n.textContent.trim())
+      .filter((v) => /^[\p{L}\d _.-]{1,32}$/u.test(v));
+    const empty = widget.querySelector(".tip-widget__room-empty")?.textContent.trim();
+    const offline = /^(?:model has no toy connected|у модели не подключена игрушка)[.!]?$/i.test(
+      empty || "",
+    );
+    const rows = [];
+    for (const node of all(".tip-widget__rule", widget).slice(0, 64)) {
+      const amount = node.querySelector(".tip-widget__rule-main")?.textContent.trim();
+      const sub = node.querySelector(".tip-widget__rule-sub");
+      if (!sub || !/^\d{1,6}$/.test(amount)) continue;
+      const icon = sub.querySelector(".special-icon");
+      const key =
+        icon &&
+        ["wave", "pulse", "fireworks", "earthquake", "random", "randomTime"].find((k) =>
+          icon.classList.contains(k),
+        );
+      if (icon && !key) {
+        rows.push({ start: Number(amount), end: Number(amount), excluded: true });
+        continue;
+      }
+      const row = parseRule(amount + " | " + (key || "") + " " + sub.textContent.trim());
+      if (row) {
+        const display = sub.textContent.match(/\b(Gentle|Tease|Intense|Powerful)\b/i);
+        if (display) row.label = display[1];
+        rows.push(row);
+      }
+    }
+    return { names, offline, rules: menuRules(rows) };
+  }
+  const seenRooms = new WeakMap();
+  const observed = new WeakMap();
+  function chatReader(name) {
+    const seen = new WeakMap();
+    let menu = [],
+      menuAt = 0,
+      headerAt = 0,
+      device,
+      awaitingRows = false;
+    function consume(text, now) {
+      if (text.length > 8192) return;
+      const brand = /\blovense\b/i.test(text);
+      const model =
+        /\b(?:lush|domi|hush|nora|osci|ferri|gush|edge|vulse|dolce|flexer|gravity|ambi|exomoon|solace|mission|ridge|lapis|gemini|hyphy|calor|max)(?:[ ]?[1-9])?\b/gi;
+      const names = [...new Set(text.match(model) || [])].slice(0, 8);
+      if (
+        (brand || names.some((n) => !/^(?:max|edge|mission|gravity|ridge|gemini)$/i.test(n))) &&
+        !/[?？]/.test(text)
+      ) {
+        const off =
+          /\b(?:disconnected|offline|not connected|no toys? connected|lost connection)\b|отключен|отключён|не подключ/i.test(
+            text,
+          );
+        const on =
+          /\b(?:connected|now online)\b|подключен|подключён/i.test(text) &&
+          !/\b(?:if|when|until|users?|remain|not|never|should|will|is now reacting)\b|если|когда|пока/i.test(
+            text,
+          );
+        if ((off || on) && (!device || now >= device.at))
+          device = { offline: off, names: off ? [] : names, at: now };
+      }
+      const header = brand && /levels|menu|react to tips|respond to tips|уровни|меню/i.test(text);
+      if (now < menuAt) return;
+      if (header) {
+        headerAt = now;
+        awaitingRows = true;
+      }
+      if (
+        !brand &&
+        !(headerAt && now - headerAt < 30000) &&
+        !/vibrations?|:lslvl\d|:lush|^(\s*level\s*\d+\s*[-:]\s*)?tip\s*\(?\d+\s*(?:[-+]|to\b|plus)|pattern\s+\d+\s*sec/i.test(
+          text,
+        )
+      )
+        return;
+      const next = parseMenu(text);
+      if (!next.length) return;
+      if (awaitingRows || next.length > 1 || now - menuAt > 30000) menu = [];
+      awaitingRows = false;
+      const fresh = new Set(next.map((r) => r.start + ":" + r.end));
+      menu = menu
+        .filter((r) => !fresh.has(r.start + ":" + r.end))
+        .concat(next)
+        .slice(-64);
+      menuAt = now;
+    }
+    return (now) => {
+      const chats = all(".ChatTabContents");
+      if (chats.length === 1) {
+        const messages = chats[0].querySelectorAll('[data-testid="chat-message"]');
+        for (let i = Math.max(0, messages.length - 80); i < messages.length; i++) {
+          const message = messages[i];
+          if (seenRooms.has(message) && seenRooms.get(message) !== name) continue;
+          seenRooms.set(message, name);
+          const notice = message.querySelector(
+            '[data-testid="room-notice"]:not(.isTip,.titleChange),.roomNotice:not(.isTip,.titleChange)',
+          );
+          const author = message.querySelector('[data-testid="chat-message-username"].broadcaster');
+          const fromRoom = author?.textContent.trim().replace(/:$/, "").toLowerCase() === name;
+          const node =
+            notice?.querySelector('[data-testid="room-notice-viewport"]') ||
+            notice ||
+            (fromRoom && message.querySelector('[data-testid="chat-message-text"]'));
+          if (
+            !node ||
+            node.closest(
+              '.isTip,.titleChange,.PMTabContents,.PmTabContents,[data-testid="pm-chat"],[role="dialog"]',
+            )
+          )
+            continue;
+          const text = node.textContent;
+          if (!text || text.length > 8192 || seen.get(node) === text || !visible(node)) continue;
+          seen.set(node, text);
+          // A language switch rebuilds TipPad, but must not refresh old messages.
+          const previous = observed.get(node);
+          const at = previous?.text === text ? previous.at : now;
+          observed.set(node, { text, at });
+          consume(node.querySelector("br,div") ? node.innerText : text, at);
+        }
+      }
+      return {
+        device: device && now - device.at < 90000 ? device : null,
+        rules: now - menuAt < 600000 ? menuRules(menu) : [],
+        menuAt,
+      };
+    };
   }
 
   const demo = location.protocol === "file:" && location.pathname.endsWith("/demo.html");
@@ -1333,6 +1597,31 @@
         #error,#invalid{color:#ffad9b}
         #tabs{background:#101018;border-radius:10px;padding:3px;gap:3px;margin-top:10px}
         #tabs button{font-size:13px;border:1px solid transparent;background:transparent;color:#ccc8dd}
+        #tabs button{padding-inline:3px;flex:1 1 auto}
+        #toyIdentity{display:grid;gap:2px;background:#20202d;padding:9px 10px;border-radius:9px;margin:9px 0}
+        #toyState.connected,.toyRule.best .price{color:#89e6ce}
+        #toyWarning,#toyClock,#toyProposal{font-size:13px;padding:8px;margin:7px 0;border-radius:8px}
+        #toyWarning,#toyProposal{color:#ffdbac;background:#442e22}
+        #toyClock{color:#a5f6de;background:#14352f;font-variant-numeric:tabular-nums}
+        .toyLine{display:grid;grid-template-columns:1.1fr 1.65fr 1.22fr 1fr;align-items:center;gap:5px;padding:7px 6px;font-size:13px;font-variant-numeric:tabular-nums}
+        #toyHeader{color:#c9c4dc;font-size:12px;padding-block:3px}
+        .toyLine>:last-child{text-align:right}
+        #toyRules{max-height:min(35vh,270px);overflow:auto;scrollbar-width:thin}
+        .toyRule{border:1px solid transparent;border-radius:8px;background:#242333;margin:4px 0}
+        .toyRule.active{background:#1d3a39;border-color:#74d9c1}
+        .toyRule small{display:block;font-size:12px}
+        .toyRule .price{font-weight:650}
+        .toyRule .mapping{color:#cbc7df;font-weight:600;font-size:12px}
+        .toyRule .mapping span{display:block;color:#a2f5df}
+        .toyRule .mapping span.ask{color:#dfb8ff}
+        #toyUnmatched{font-size:12px;color:#ffdbac}
+        #toyPaste{font-size:13px;color:#cdc8dd;margin-top:10px}
+        #toyPaste summary{cursor:pointer;color:#d2adff}
+        #toyText{width:100%;resize:vertical;background:#101018;color:#fff;padding:8px;font:inherit;border-radius:8px;border:1px solid #686080}
+        #toyError{color:#ffad9b}
+        #toyCreate{width:100%;margin-top:10px;font-size:13px;border-color:#8666ac}
+        #panel:has(#toys:not([hidden]))>:is(#singleHelp,#grid,#switchHelp,#panelHelp){display:none}
+        .running #panel>:is(#toyWarning,#toyClock):not([hidden]){display:block}
         #tabs button[aria-pressed=true]{color:#f7f2ff;border-color:#785ba2;background:#3b2c54}
         #patterns{display:grid;gap:6px}
         .card{display:grid;grid-template-columns:40px 1fr auto;align-items:center;text-align:left;gap:8px;padding:9px 8px}
@@ -1455,9 +1744,27 @@
           <div id="tabs" class="row" hidden>
             <button id="singleTab" aria-pressed="true">${t("Single tips", "Одиночные")}</button>
             <button id="seriesTab" aria-pressed="false">${t("Sequences", "Серии")}</button>
+            <button id="toysTab" aria-pressed="false">${t("Toys", "Игрушки")}</button>
           </div>
           <div id="status" role="status" aria-live="polite"></div>
           <div id="budget"></div>
+          <div id="toyWarning" role="alert" hidden></div>
+          <div id="toyClock" hidden></div>
+          <section id="toys" hidden aria-labelledby="toysTab">
+            <div id="toyIdentity"><b id="toyState"></b><small id="toySource"></small></div>
+            <div id="toyHeader" class="toyLine"><span>${t("Tokens", "Токены")}</span><span>${t("Effect", "Реакция")}</span><span>${t("Button", "Кнопка")}</span><span>${t("Tk/min", "Ток/мин")}</span></div>
+            <div id="toyRules"></div>
+            <p id="toyUnmatched" hidden></p>
+            <p id="toyHint"></p>
+            <details id="toyPaste">
+              <summary>${t("Paste menu", "Вставить меню")}</summary>
+              <p>${t("One rule per line. Use | between amount, effect and duration. Only recognized effects are shown.", "Одна строка на правило. Разделяйте сумму, реакцию и время знаком |. Появятся только распознанные реакции.")}</p>
+              <textarea id="toyText" maxlength="8192" rows="3" spellcheck="false" aria-label="${t("Menu text", "Текст меню")}" placeholder="2-14 | Low | 1 s&#10;99 | Wave | 15 s"></textarea>
+              <div class="actions"><button id="toyRead">${t("Read menu", "Прочитать меню")}</button><button id="toyReset">${t("Auto", "Авто")}</button></div>
+              <p id="toyError" role="alert"></p>
+            </details>
+            <button id="toyCreate">${t("Preview profile", "Просмотр профиля")}</button>
+          </section>
           <div id="run" hidden>
             <progress id="progress" aria-label="${t("Steps completed", "Выполнено шагов")}" max="1" value="0"></progress>
             <p id="remaining"></p>
@@ -1499,6 +1806,7 @@
           <div class="actions"><button id="discard">${t("Back", "Назад")}</button><button id="erase">${t("Disable", "Отключить")}</button><button id="store">${t("Save", "Сохранить")}</button></div>
         </section>
         <section id="editor" hidden>
+          <div id="toyProposal" hidden></div>
           <div class="row"><select id="list" aria-label="${t("Room profile", "Профиль комнаты")}"></select><button id="copy">${t("Copy profile", "Создать копию")}</button></div>
           <p><label>${t("Room name", "Имя комнаты")}<input id="name" maxlength="50" autocomplete="off"></label></p>
           <label>${t("Send without confirmation up to ", "Без подтверждения до ")}<input type="number" min="0" max="999999" id="limit">${t(" tokens", " ток. включительно")}</label>
@@ -1820,6 +2128,7 @@
     function selectMode(next) {
       if (!profile || busy || active) return;
       if (arming && !live) stop(t("Activation cancelled", "Включение отменено"));
+      toggleToys(false);
       series = next;
       stoppedRun = false;
       $("singleTab").setAttribute("aria-pressed", String(!series));
@@ -1882,10 +2191,13 @@
       $("patterns").replaceChildren();
       $("patterns").hidden =
         $("seriesHelp").hidden =
-        $("tabs").hidden =
+        $("singleTab").hidden =
+        $("seriesTab").hidden =
         $("switchHelp").hidden =
         $("singleHelp").hidden =
           true;
+      toggleToys(false);
+      $("tabs").hidden = false;
       $("summary").textContent = "";
       try {
         profiles = load();
@@ -1897,13 +2209,13 @@
       if (!profile) {
         status(
           t(
-            "No profile for this room. Open Profiles and copy a profile.",
-            "Нет профиля для этой комнаты. Создайте копию в разделе «Профили».",
+            "No profile for this room. Open Toys or copy a profile.",
+            "Нет профиля для этой комнаты. Откройте «Игрушки» или скопируйте профиль.",
           ),
         );
         return;
       }
-      $("tabs").hidden = $("switchHelp").hidden = false;
+      $("singleTab").hidden = $("seriesTab").hidden = $("switchHelp").hidden = false;
       selectMode(series);
       const cell = (tag, text, cls = "") => {
         const node = document.createElement(tag);
@@ -1935,7 +2247,7 @@
     }
 
     function edit(key, copy = false) {
-      const p = profiles.get(key) || { limit: 0, slots: original };
+      const p = draft?.proposal || profiles.get(key) || { limit: 0, slots: original };
       $("error").textContent = "";
       $("name").readOnly = !copy;
       $("name").value = copy ? (profiles.has(name) ? "" : name) : key;
@@ -1963,6 +2275,9 @@
       $("entries").scrollTop = 0;
     }
     function closeEditor() {
+      draft = null;
+      $("toyProposal").hidden = true;
+      $("list").closest(".row").hidden = $("remove").hidden = false;
       $("editor").hidden = $("designer").hidden = true;
       $("view").hidden = $("compact").hidden = $("collapse").hidden = false;
       main.classList.toggle("compact", $("compact").getAttribute("aria-pressed") === "true");
@@ -1982,6 +2297,7 @@
         if (p) latest.set(key, p);
         else latest.delete(key);
         GM_setValue(storage, [...latest]);
+        if (draft) changed = false;
         closeEditor();
       } catch (e) {
         $($("designer").hidden ? "error" : "invalid").textContent = e.message;
@@ -1991,6 +2307,304 @@
       $(id).addEventListener("click", (e) => {
         if (e.isTrusted && !disposed && room() === name) fn();
       });
+    const readChatMenu = chatReader(name);
+    let manualRules,
+      rules = [],
+      menuId = "",
+      lastTable = "",
+      lastAutomatic = "",
+      changed = false;
+    let estimated,
+      lastDevice = "",
+      wasOnline = false,
+      sourceKind = "",
+      draft;
+    function toggleToys(open) {
+      $("toys").hidden = !open;
+      $("toysTab").setAttribute("aria-pressed", String(open));
+      $("singleTab").setAttribute("aria-pressed", String(!series && !open));
+      if (!open) $("toyPaste").open = false;
+    }
+    function drawRules() {
+      const table = JSON.stringify([menuId, layout.type, profile?.slots, language]);
+      if (lastTable === table) return;
+      lastTable = table;
+      const body = $("toyRules");
+      body.replaceChildren();
+      $("toyHeader").hidden = !rules.length;
+      const bindings = rules.map(() => []);
+      const other = [];
+      profile?.slots.forEach(([amount], i) => {
+        if (!amount) return;
+        const r = ruleAt(rules, amount);
+        const bank = i < 4 ? "" : layout.rows[Math.floor(i / 4)] + " + ";
+        const key = bank + layout.keys[i % 4];
+        if (!r) {
+          other.push(key + " " + amount);
+          return;
+        }
+        const slot = document.createElement("span");
+        slot.className = amount > profile.limit ? "ask" : "";
+        slot.textContent = key + (r.end !== r.start ? " (" + amount + ")" : "");
+        bindings[rules.indexOf(r)].push(slot);
+      });
+      $("toyUnmatched").hidden = !other.length;
+      $("toyUnmatched").textContent =
+        t("Also active outside the menu · ", "Действуют и вне меню · ") + other.join(" · ");
+      let marked = false;
+      for (const [i, r] of rules.entries()) {
+        const peers = rules.filter((b) => b.label === r.label && b.rate);
+        const best = r.rate && peers.length > 1 && peers.every((b) => b.rate >= r.rate);
+        marked ||= !!best;
+        const row = document.createElement("div");
+        row.className = "toyLine toyRule" + (best ? " best" : "");
+        row.innerHTML =
+          '<b></b><span></span><span class="mapping"></span><span class="price"></span>';
+        const [price, label, key, cost] = row.children;
+        price.textContent =
+          String(r.start) + (r.end === r.start ? "" : r.end === 999999 ? "+" : "–" + r.end);
+        if (r.amount !== r.start) {
+          const use = document.createElement("small");
+          use.textContent = "→ " + r.amount;
+          price.append(use);
+        }
+        label.textContent = r.label;
+        const sub = document.createElement("small");
+        sub.textContent = r.seconds ? durationText(r.seconds) : t("Variable", "Случайно");
+        label.append(sub);
+        if (bindings[i].length) key.append(...bindings[i]);
+        else key.textContent = "–";
+        cost.textContent = r.rate
+          ? (best ? "★ " : "") + (r.rate < 0.01 ? "<0.01" : Number(r.rate.toFixed(2)))
+          : "–";
+        body.append(row);
+      }
+      $("toyHint").textContent = !rules.length
+        ? t(
+            "Waiting for a room menu. You can paste one below.",
+            "Ждём меню комнаты. Можно вставить его ниже.",
+          )
+        : (marked
+            ? t("★ Lowest cost for the same effect. ", "★ Выгоднее для этой реакции. ")
+            : "") +
+          t(
+            "Estimated at the first available amount, with no pauses.",
+            "Расчёт по первой доступной сумме без пауз.",
+          );
+    }
+    function updateClock() {
+      const left = estimated && Math.ceil((estimated.until - Date.now()) / 1000);
+      if (!left || left <= 0) estimated = null;
+      $("toyClock").hidden = !estimated;
+      const text = estimated
+        ? (estimated.real ? t("Estimate", "Расчёт") : t("Test estimate", "Тестовый расчёт")) +
+          " · " +
+          estimated.rule.label +
+          " · " +
+          durationText(left)
+        : "";
+      if ($("toyClock").textContent !== text) $("toyClock").textContent = text;
+      const activeRule = estimated && rules.indexOf(estimated.rule);
+      for (let i = 0; i < $("toyRules").children.length; i++) {
+        const row = $("toyRules").children[i];
+        if (row.classList.contains("active") !== (activeRule === i)) {
+          row.classList.toggle("active", activeRule === i);
+          if (activeRule === i && !$("toys").hidden)
+            $("toyRules").scrollTop = Math.max(
+              0,
+              row.offsetTop - $("toyRules").firstChild.offsetTop - 40,
+            );
+        }
+      }
+    }
+    function estimate(amount, real) {
+      const rule = ruleAt(rules, amount);
+      estimated =
+        rule?.seconds && (!real || lastDevice !== "off")
+          ? { real, rule, until: Date.now() + rule.seconds * 1000 }
+          : null;
+      updateClock();
+    }
+    function refreshToys() {
+      const now = Date.now();
+      const eligible = !demo && receiver(name);
+      const chat = eligible ? readChatMenu(now) : { rules: [] };
+      const widget = eligible ? widgetMenu(name) : null;
+      const age = (at) => Math.max(0, Math.floor((now - at) / 1000)) + t(" s ago", " с назад");
+      const vm = widget?.offline || widget?.names.length;
+      const device = vm ? widget : chat.device;
+      const deviceState = device?.offline ? "off" : device ? "on" : "unknown";
+      const names = device?.names.join(", ");
+      const description =
+        (device && !vm ? t("Reported · ", "По сообщению · ") : "") +
+        (deviceState === "off"
+          ? t("Disconnected", "Отключено")
+          : device
+            ? t("Connected", "Подключено")
+            : t("Unknown", "Статус неизвестен")) +
+        (names ? " · " + names : "");
+      const fromChat = t("Room chat", "Чат комнаты");
+      const reported = vm ? "VibeMate" : device ? fromChat + " · " + age(device.at) : "";
+      const autoRules = widget?.rules.length ? widget.rules : chat.rules;
+      const saved = () =>
+        menuRules(
+          (profile?.slots || [])
+            .filter(([n, label, s]) => n && label && s)
+            .map(([n, label, s]) => ({
+              start: n,
+              end: n,
+              label,
+              seconds: /random|рандом|случайн/i.test(label) ? 0 : s,
+            })),
+        );
+      const next = manualRules || (autoRules.length ? autoRules : saved());
+      sourceKind = manualRules
+        ? "manual"
+        : widget?.rules.length
+          ? "widget"
+          : chat.rules.length
+            ? "chat"
+            : next.length
+              ? "saved"
+              : "";
+      const menuSource = {
+        manual: t("Pasted", "Вставлено"),
+        widget: "VibeMate",
+        chat: fromChat + " · " + age(chat.menuAt),
+        saved: t("Profile", "Профиль"),
+      }[sourceKind];
+      const info =
+        reported && reported === menuSource
+          ? reported
+          : [reported, menuSource && t("Menu · ", "Меню · ") + menuSource]
+              .filter(Boolean)
+              .join("  /  ");
+      if ($("toyState").textContent !== description) $("toyState").textContent = description;
+      if ($("toySource").textContent !== info) $("toySource").textContent = info;
+      $("toyState").classList.toggle("connected", deviceState === "on");
+      const automatic = JSON.stringify(autoRules);
+      if (lastAutomatic && !autoRules.length) {
+        changed = true;
+        lastAutomatic = "";
+      }
+      if (autoRules.length) {
+        if (lastAutomatic && lastAutomatic !== automatic) changed = true;
+        lastAutomatic = automatic;
+      }
+      const key = JSON.stringify([sourceKind, next]);
+      if (key !== menuId) {
+        estimated = null;
+        rules = next;
+        menuId = key;
+      }
+      if (deviceState === "on") wasOnline = true;
+      if (deviceState === "off" && estimated?.real) estimated = null;
+      lastDevice = deviceState;
+      const warning = [
+        deviceState === "off"
+          ? t(
+              "Toy reported offline. Tips may still cost tokens.",
+              "Сообщение об отключении. Чаевые могут списываться.",
+            )
+          : wasOnline && !device
+            ? t("Toy status no longer available.", "Статус устройства больше недоступен.")
+            : "",
+        changed
+          ? t("Menu changed. Review your buttons.", "Меню изменилось. Проверьте кнопки.")
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      $("toyWarning").hidden = !warning;
+      if ($("toyWarning").textContent !== warning) $("toyWarning").textContent = warning;
+      $("toyCreate").disabled = !rules.length || sourceKind === "saved" || !!busy;
+      drawRules();
+      updateClock();
+    }
+    click("toysTab", () => {
+      if (busy || active) return;
+      const open = $("toys").hidden;
+      if (arming && !live) stop();
+      if (series && profile) selectMode(false);
+      toggleToys(open);
+      refreshToys();
+    });
+    $("toyPaste").ontoggle = () => {
+      if ($("toyPaste").open)
+        stop(
+          t(
+            "Test · close the paste box to use the controller",
+            "Тест · закройте ввод меню для работы с геймпадом",
+          ),
+        );
+      else if (!live && !$("toys").hidden && !$("panel").hidden)
+        status(t("Test · single tips", "Тест · одиночные чаевые"));
+    };
+    click("toyRead", () => {
+      stop();
+      const lines = $("toyText")
+        .value.trim()
+        .split(/\r?\n/)
+        .filter((v) => v.trim());
+      const rows = lines.map(parseRule);
+      const parsed = rows.every((r) => r && !r.excluded) ? menuRules(rows) : [];
+      if (!parsed.length || lines.length > 64 || $("toyText").value.length > 8192) {
+        $("toyError").textContent = t(
+          "Check every line, amount and duration. Avoid overlapping ranges.",
+          "Проверьте строки, суммы и время. Диапазоны не должны пересекаться.",
+        );
+        return;
+      }
+      manualRules = parsed;
+      $("toyError").textContent = "";
+      refreshToys();
+    });
+    click("toyReset", () => {
+      stop();
+      manualRules = null;
+      $("toyText").value = $("toyError").textContent = "";
+      refreshToys();
+    });
+    click("toyCreate", () => {
+      const previous = menuId;
+      refreshToys();
+      if (previous !== menuId || $("toyCreate").disabled || $("toys").hidden) return;
+      stop();
+      try {
+        profiles = load();
+      } catch (e) {
+        status(e.message);
+        return;
+      }
+      const old = profiles.get(name);
+      const proposal = {
+        limit: old?.limit ?? 0,
+        patterns: old ? patternsFor(old, name) : [null, null, null, null],
+        slots: Array.from({ length: 12 }, (_, i) =>
+          rules[i] ? [rules[i].amount, rules[i].label, rules[i].seconds] : [0, "", 0],
+        ),
+      };
+      if (!valid(proposal)) return;
+      draft = { proposal, key: menuId };
+      $("toyPaste").open = false;
+      $("panel").hidden = $("view").hidden = $("compact").hidden = $("collapse").hidden = true;
+      $("editor").hidden = false;
+      $("list").replaceChildren(new Option(name, name));
+      $("list").closest(".row").hidden = true;
+      $("toyProposal").hidden = false;
+      $("toyProposal").textContent =
+        t("Review all 12 buttons for ", "Проверьте 12 кнопок для ") +
+        name +
+        t(
+          ". Save replaces all bindings. Unused buttons are disabled.",
+          ". Сохранение заменит все назначения. Лишние кнопки будут отключены.",
+        ) +
+        (rules.length > 12
+          ? t(" Only the first 12 amounts fit.", " Войдут только первые 12 сумм.")
+          : "");
+      edit(name);
+      $("remove").hidden = true;
+    });
     function design(i) {
       stop();
       editingSlot = i;
@@ -2093,7 +2707,17 @@
         );
         return;
       }
-      const base = profiles.get($("list").value);
+      if (draft) {
+        refreshToys();
+        if (draft.key !== menuId || key !== name) {
+          $("error").textContent = t(
+            "Menu changed. Reopen the preview.",
+            "Меню изменилось. Откройте просмотр заново.",
+          );
+          return;
+        }
+      }
+      const base = draft?.proposal || profiles.get($("list").value);
       const slots = [...$("entries").children]
         .filter((el) => el.matches(".entry"))
         .map((row, i) => {
@@ -2673,6 +3297,7 @@
         $("appearance").hidden &&
         $("diagnostics").hidden &&
         $("sessionEditor").hidden &&
+        !$("toyPaste").open &&
         !$("config").open &&
         !main.classList.contains("dragging") &&
         (allowCollapsed || !main.classList.contains("mini")) &&
@@ -2960,6 +3585,7 @@
             });
             guard();
           }
+          estimate(step.amount, run.real);
           const sentAt = performance.now();
           run.due = sentAt + step.wait * 1000;
           run.sending = false;
@@ -3008,7 +3634,8 @@
         }
       }
       if (tip?.steps) return play(tip, held);
-      if (!live)
+      if (!live) {
+        estimate(tip.amount, false);
         return status(
           t("Test · ", "Тест · ") +
             tokenCount(tip.amount) +
@@ -3016,6 +3643,7 @@
             tip.label +
             t(" · no charge", " · без списания"),
         );
+      }
       busy = true;
       const startEpoch = epoch,
         key = padKey;
@@ -3044,6 +3672,7 @@
       try {
         await sendChatTip(tip.amount, guard, () => accountAttempt(tip.amount));
         if (epoch !== startEpoch) return;
+        estimate(tip.amount, true);
         reportAttempt(
           t("Sent /tip to chat · ", "Команда /tip передана в чат · ") +
             tokenCount(tip.amount) +
@@ -3182,7 +3811,7 @@
               .filter(Boolean)
               .join(" + ") || t("ready", "готов"));
         if ($("device").textContent !== info) $("device").textContent = info;
-        const controlsAvailable = !busy && profile && view.canArm();
+        const controlsAvailable = !busy && profile && !$("toyPaste").open && view.canArm();
         $("arm").disabled = !live && (arming || !pad || !controlsAvailable);
         $("probe").disabled = live || !controlsAvailable;
         const canRead = pad && !busy && !active && (!arming || live);
@@ -3215,8 +3844,27 @@
       }
       requestAnimationFrame(frame);
     }
+    const refresh = () => {
+      if (!disposed && room() === name && !document.hidden) {
+        try {
+          refreshToys();
+        } catch {
+          estimated = null;
+          rules = [];
+          menuId = lastTable = "";
+          $("toyRules").replaceChildren();
+          $("toyClock").hidden = true;
+          $("toyState").textContent = t("Unknown", "Статус неизвестен");
+          $("toyState").classList.remove("connected");
+          $("toySource").textContent = t("Menu unavailable", "Меню недоступно");
+          $("toyCreate").disabled = true;
+        }
+      }
+    };
     refreshLabels();
     render();
+    refresh();
+    const menuTimer = setInterval(refresh, 750);
     if (reopenSettings) {
       view.settings(true);
       selector.focus({ preventScroll: true });
@@ -3224,6 +3872,7 @@
     if (importedCount !== undefined) showImported(importedCount);
     requestAnimationFrame(frame);
     return () => {
+      clearInterval(menuTimer);
       disposed = true;
       stop();
       view.dispose();

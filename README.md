@@ -19,13 +19,19 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 
 [Install Stable](https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js) (default) with [Violentmonkey](https://violentmonkey.github.io/). For early testing, choose [Beta](https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js). Keep one copy enabled. Violentmonkey checks the selected channel when automatic updates are on. For an older installation, open the desired link once and confirm replacement. See [switching channels](docs/en/guide.md#updates).
 
-Reload the room. Open **Profiles**, select **demo_room**, choose **Copy profile**, check the room name, edit the amounts and select **Save**. The example template cannot send tips.
+Reload the room. Open **Profiles**, select **demo_room**, choose **Copy profile**, check the room name, edit the amounts and select **Save**. The example template cannot send tips. You can also [create a profile from the room menu](docs/en/guide.md#toys).
 
-**TipPad 1.10.0 sends tips only through public room chat.** It enters the [Chaturbate command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is the number of tokens, and clicks the site's chat send button once. It never falls back to the tip form or retries a command. If the result is unclear, check your balance before doing anything else.
+**TipPad sends tips only through public room chat.** It enters the [Chaturbate command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is the number of tokens, and clicks the site's chat send button once. It never falls back to the tip form or retries a command. If the result is unclear, check your balance before doing anything else.
 
 1. Stay in **TEST** to practice without spending. Open public chat, leave the message box empty and select **Check chat**. This check types and sends nothing.
 2. To spend tokens, select **Enable live tips**. In TipPad, check the recipient, confirmation threshold and session limit. Select **Enable** and look for **LIVE**, or select **Cancel** to stay in **TEST**.
-3. By default, amounts up to 15 tokens need no further confirmation. For a sequence this applies to the total. Set the room threshold to 0 to confirm every action. Outside fullscreen, press Esc to turn off live sending. Read the [chat instructions](docs/en/guide.md#check-chat-and-enable-live-tips) before enabling payments.
+3. When you copy the sample, its threshold of 15 tokens applies to a single tip or the entire sequence. Set the room threshold to 0 to confirm every action. Outside fullscreen, press Esc to turn off live sending. Read the [chat instructions](docs/en/guide.md#check-chat-and-enable-live-tips) before enabling payments.
+
+## Toys
+
+TipPad 1.11.0 adds [**Toys**](docs/en/guide.md#toys). Open it even before creating a room profile. TipPad reads recognizable public chat notices and broadcaster messages locally. VibeMate is optional. You can also paste a menu to compare token costs per minute.
+
+Select **Preview profile** to review up to 12 single-tip amounts. Saving and confirming replaces all 12 assignments while keeping the room's threshold and sequences. A new profile created here requires confirmation for every action and starts with no sequences. The menu and countdown cannot confirm a payment or a device response.
 
 ## Session controls
 
