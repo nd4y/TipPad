@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.11.0
+// @version      1.12.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  One-handed gamepad tips and customizable sequences. Starts in test mode.
@@ -779,37 +779,124 @@
       )
     );
   }
+  // VibeMate 1.6.2 mounts the basic panel even when its window or tab is
+  // closed. Read only the room-bound text. Never click its controls.
+  const widgetOwners = new WeakMap();
+  const ignoredRooms = new Set();
+  const autoKey = "vibeRooms.v1";
+  const menuSlots = (rows) =>
+    Array.from({ length: 12 }, (_, i) =>
+      rows[i] ? [rows[i].amount, rows[i].label, rows[i].seconds] : [0, "", 0],
+    );
+  const manualEntries = (profiles) => [...profiles].filter(([, p]) => !p.vibe);
+  const automaticProfile = (entry) => ({
+    limit: 0,
+    slots: Array.from({ length: 12 }, (_, i) => entry.slots[i] || [0, "", 0]),
+    patterns: [null, null, null, null],
+    vibe: true,
+  });
+  const deviceName = (v) => typeof v === "string" && /^[\p{L}\d _.-]{1,32}$/u.test(v);
+  function cachedRooms() {
+    const rooms = new Map();
+    const data = GM_getValue(autoKey, []);
+    if (!Array.isArray(data)) return rooms;
+    for (const item of data.slice(-64)) {
+      if (!Array.isArray(item)) continue;
+      const [key, value] = item;
+      if (
+        !roomOK(key) ||
+        key === starter ||
+        !Number.isSafeInteger(value?.at) ||
+        value.at <= 0 ||
+        !Array.isArray(value.names) ||
+        value.names.length > 8 ||
+        !value.names.every(deviceName) ||
+        !Array.isArray(value.slots) ||
+        !value.slots.length ||
+        value.slots.length > 64
+      )
+        continue;
+      let previous = 0,
+        count = 0;
+      for (const slot of value.slots) {
+        if (!Array.isArray(slot) || slot.length !== 3) break;
+        const [amount, label, seconds] = slot;
+        if (
+          !whole(amount, 999999) ||
+          typeof label !== "string" ||
+          label.length > 40 ||
+          !(
+            effects.some(([key]) => key === label) ||
+            /^(?:Gentle|Tease|Intense|Powerful)$/i.test(label)
+          ) ||
+          !(whole(seconds, 86400) || (seconds === 0 && label.startsWith("Random"))) ||
+          amount <= previous
+        )
+          break;
+        previous = amount;
+        count++;
+      }
+      if (count === value.slots.length)
+        rooms.set(key, { at: value.at, names: value.names, slots: value.slots });
+    }
+    return rooms;
+  }
+  function cachedRules(entry) {
+    return entry
+      ? menuRules(entry.slots.map(([n, label, seconds]) => ({ start: n, end: n, label, seconds })))
+      : [];
+  }
+  function storeRoom(key, value) {
+    const rooms = cachedRooms();
+    rooms.delete(key);
+    if (value) rooms.set(key, value);
+    const entries = [...rooms].slice(-64);
+    GM_setValue(autoKey, entries);
+    if (JSON.stringify(GM_getValue(autoKey, null)) !== JSON.stringify(entries))
+      throw Error(t("Could not save the VibeMate menu", "Не удалось сохранить меню VibeMate"));
+  }
+
   function widgetMenu(name) {
     const roots = [
       document.querySelector("lvs-content-ui"),
       document.fullscreenElement?.querySelector('[data-lvs-fullscreen-host="1"]'),
     ];
-    const widgets = roots.flatMap((host) =>
-      host?.shadowRoot ? all(".tip-widget", host.shadowRoot) : [],
-    );
+    const widgets = roots.flatMap((host) => [
+      ...(host?.shadowRoot?.querySelectorAll(".tip-widget") || []),
+    ]);
     if (widgets.length !== 1) return;
     const widget = widgets[0];
-    if (widget.querySelector(".tip-widget__title b")?.textContent.trim().toLowerCase() !== name)
-      return;
-    const names = all(".tip-widget__toy-status", widget)
+    const titles = widget.querySelectorAll(".tip-widget__title b");
+    if (titles.length !== 1) return;
+    const owner = titles[0].textContent.trim().toLowerCase();
+    if (!roomOK(owner)) return;
+    const names = [...widget.querySelectorAll(".tip-widget__toy-status")]
       .slice(0, 8)
       .map((n) => n.textContent.trim())
-      .filter((v) => /^[\p{L}\d _.-]{1,32}$/u.test(v));
+      .filter(deviceName);
     const empty = widget.querySelector(".tip-widget__room-empty")?.textContent.trim();
     const offline = /^(?:model has no toy connected|у модели не подключена игрушка)[.!]?$/i.test(
       empty || "",
     );
     const rows = [];
-    for (const node of all(".tip-widget__rule", widget).slice(0, 64)) {
+    const buttons = [...widget.querySelectorAll(".tip-widget__rule")];
+    const special = new Set();
+    if (buttons.length > 64) return;
+    let complete = true;
+    for (const node of buttons) {
       const amount = node.querySelector(".tip-widget__rule-main")?.textContent.trim();
       const sub = node.querySelector(".tip-widget__rule-sub");
-      if (!sub || !/^\d{1,6}$/.test(amount)) continue;
+      if (!sub || !/^\d{1,6}$/.test(amount) || !Number(amount)) {
+        complete = false;
+        continue;
+      }
       const icon = sub.querySelector(".special-icon");
       const key =
         icon &&
         ["wave", "pulse", "fireworks", "earthquake", "random", "randomTime"].find((k) =>
           icon.classList.contains(k),
         );
+      if (icon) special.add(Number(amount));
       if (icon && !key) {
         rows.push({ start: Number(amount), end: Number(amount), excluded: true });
         continue;
@@ -818,10 +905,28 @@
       if (row) {
         const display = sub.textContent.match(/\b(Gentle|Tease|Intense|Powerful)\b/i);
         if (display) row.label = display[1];
+        if (icon) row.special = true;
         rows.push(row);
-      }
+      } else complete = false;
     }
-    return { names, offline, rules: menuRules(rows) };
+    // Reject unchanged DOM from another room during a single-page navigation.
+    const signature = JSON.stringify(rows);
+    const previous = widgetOwners.get(widget);
+    if (
+      previous &&
+      previous.owner !== owner &&
+      previous.signature === signature &&
+      previous.buttons.some((button) => buttons.includes(button))
+    )
+      return;
+    if (rows.length) widgetOwners.set(widget, { owner, signature, buttons });
+    else widgetOwners.delete(widget);
+    if (owner !== name || (empty && !offline)) return;
+    // At the same displayed price VibeMate uses its special command.
+    const effective = rows
+      .filter((r) => r.special || r.excluded || !special.has(r.start))
+      .map(({ special, ...rule }) => rule);
+    return { names, offline, rules: menuRules(effective), complete };
   }
   const seenRooms = new WeakMap();
   const observed = new WeakMap();
@@ -1598,6 +1703,8 @@
         #tabs{background:#101018;border-radius:10px;padding:3px;gap:3px;margin-top:10px}
         #tabs button{font-size:13px;border:1px solid transparent;background:transparent;color:#ccc8dd}
         #tabs button{padding-inline:3px;flex:1 1 auto}
+        #autoProfile{margin:7px 0 2px;color:#a2f5df;font-size:12px;font-weight:600}
+        #autoProfile.cached{color:#ffdbac}
         #toyIdentity{display:grid;gap:2px;background:#20202d;padding:9px 10px;border-radius:9px;margin:9px 0}
         #toyState.connected,.toyRule.best .price{color:#89e6ce}
         #toyWarning,#toyClock,#toyProposal{font-size:13px;padding:8px;margin:7px 0;border-radius:8px}
@@ -1748,6 +1855,7 @@
           </div>
           <div id="status" role="status" aria-live="polite"></div>
           <div id="budget"></div>
+          <div id="autoProfile" hidden></div>
           <div id="toyWarning" role="alert" hidden></div>
           <div id="toyClock" hidden></div>
           <section id="toys" hidden aria-labelledby="toysTab">
@@ -1920,17 +2028,20 @@
     let layout = chooseLayout(choice);
     const controls = [...$("layouts").querySelectorAll("button")];
     const load = () => {
-      const stored = GM_getValue(storage, null);
-      if (stored === null) return new Map([[starter, { limit: 15, slots: original }]]);
+      const stored = GM_getValue(storage, []);
       if (
         !Array.isArray(stored) ||
-        stored.some((x) => !Array.isArray(x) || !roomOK(x[0]) || !valid(x[1]))
+        stored.some((x) => !Array.isArray(x) || !roomOK(x[0]) || !valid(x[1]) || x[1].vibe)
       )
         throw Error(
           t("Invalid profiles. Live tips are blocked", "Ошибка профилей. Отправка заблокирована"),
         );
       const result = new Map(stored);
       if (!result.has(starter)) result.set(starter, { limit: 15, slots: original });
+      if (!demo)
+        for (const [key, entry] of cachedRooms()) {
+          if (!result.has(key)) result.set(key, automaticProfile(entry));
+        }
       return result;
     };
     let profiles,
@@ -2183,6 +2294,7 @@
     }
     function render() {
       stop();
+      $("autoProfile").hidden = true;
       profile = undefined;
       machine = null;
       $("room").textContent = name;
@@ -2206,6 +2318,7 @@
         return;
       }
       profile = profiles.get(name);
+      $("autoProfile").hidden = !profile?.vibe;
       if (!profile) {
         status(
           t(
@@ -2287,7 +2400,10 @@
     function write(key, p) {
       try {
         const latest = load();
-        if (JSON.stringify([...latest]) !== JSON.stringify([...profiles]))
+        if (
+          JSON.stringify(manualEntries(latest)) !== JSON.stringify(manualEntries(profiles)) ||
+          JSON.stringify(latest.get(key)) !== JSON.stringify(profiles.get(key))
+        )
           throw Error(
             t(
               "Profiles changed in another tab. Reopen settings.",
@@ -2295,8 +2411,18 @@
             ),
           );
         if (p) latest.set(key, p);
-        else latest.delete(key);
-        GM_setValue(storage, [...latest]);
+        else {
+          if (!demo) {
+            if (cachedRooms().has(key)) storeRoom(key, null);
+            ignoredRooms.add(key);
+            if (key === name) {
+              cached = recentMenu = undefined;
+              candidate = "";
+            }
+          }
+          latest.delete(key);
+        }
+        GM_setValue(storage, manualEntries(latest));
         if (draft) changed = false;
         closeEditor();
       } catch (e) {
@@ -2425,12 +2551,122 @@
           : null;
       updateClock();
     }
+    // Keep the last menu independently of online status. A menu is safe
+    // to reuse as a mapping, but cannot prove a device is still connected.
+    let cached;
+    if (!demo) {
+      try {
+        cached = cachedRooms().get(name);
+      } catch {
+        /* render() reports storage errors. */
+      }
+    }
+    let recentMenu,
+      candidate = "",
+      candidateSince = 0,
+      saveFailed = false;
+    function observeWidget(widget, now) {
+      if (!widget?.rules.length || name === starter) {
+        candidate = "";
+        return;
+      }
+      const slots = widget.rules.map(({ amount, label, seconds }) => [amount, label, seconds]);
+      const entry = { at: now, slots, names: widget.names };
+      const signature = JSON.stringify([slots, entry.names]);
+      const different =
+        profile?.vibe && JSON.stringify(profile.slots) !== JSON.stringify(menuSlots(widget.rules));
+      if (different && (live || arming || active || machine?.pending)) {
+        stop(
+          t(
+            "VibeMate menu changed · check your buttons",
+            "Меню VibeMate изменилось · проверьте кнопки",
+          ),
+        );
+      }
+      // Wait for a second, stable sample. Room navigation and opening a
+      // VibeMate tab can briefly expose incomplete or changing rule sets.
+      if (signature !== candidate) {
+        candidate = signature;
+        candidateSince = now;
+        saveFailed = false;
+        return;
+      }
+      if (now - candidateSince < 400 || !widget.complete) return;
+      if (ignoredRooms.has(name)) return;
+      recentMenu = entry;
+      if (
+        saveFailed ||
+        busy ||
+        live ||
+        arming ||
+        active ||
+        machine?.pending ||
+        !$("editor").hidden ||
+        !$("designer").hidden ||
+        $("config").open ||
+        $("toyPaste").open ||
+        manualRules ||
+        $("panel").hidden ||
+        document.hidden ||
+        disposed ||
+        !receiver(name)
+      )
+        return;
+      if (
+        cached &&
+        JSON.stringify([cached.slots, cached.names]) === signature &&
+        now - cached.at < 3600000 &&
+        profile &&
+        !different
+      )
+        return;
+      try {
+        const existing = load().get(name);
+        if (existing && !existing.vibe && (!profile || profile.vibe)) {
+          render();
+          return;
+        }
+        storeRoom(name, entry);
+        cached = entry;
+        if (!profile || different) {
+          const keepToys = !$("toys").hidden;
+          render();
+          if (keepToys) toggleToys(true);
+        }
+      } catch {
+        saveFailed = true;
+      }
+    }
+
     function refreshToys() {
       const now = Date.now();
       const eligible = !demo && receiver(name);
       const chat = eligible ? readChatMenu(now) : { rules: [] };
       const widget = eligible ? widgetMenu(name) : null;
-      const age = (at) => Math.max(0, Math.floor((now - at) / 1000)) + t(" s ago", " с назад");
+      observeWidget(widget, now);
+      const memory = recentMenu || cached;
+      const widgetRules =
+        widget?.rules.length && widget.complete && now - candidateSince >= 400 && candidate
+          ? widget.rules
+          : null;
+      const storedMenu = !widgetRules && memory && (recentMenu || !chat.rules.length);
+      const cacheLabel = t("Saved menu", "Сохранённое меню");
+      if (profile?.vibe) {
+        const confirmed =
+          widgetRules && JSON.stringify(menuSlots(widgetRules)) === JSON.stringify(profile.slots);
+        const label =
+          t("Auto profile · VibeMate", "Автопрофиль · VibeMate") +
+          (confirmed ? "" : " · " + cacheLabel);
+        $("autoProfile").classList.toggle("cached", !confirmed);
+        if ($("autoProfile").textContent !== label) $("autoProfile").textContent = label;
+      }
+      const age = (at) => {
+        const s = Math.max(0, Math.floor((now - at) / 1000));
+        if (s >= 86400) return Math.floor(s / 86400) + t(" d ago", " дн. назад");
+        if (s >= 3600) return Math.floor(s / 3600) + t(" h ago", " ч назад");
+        if (s >= 60) return Math.floor(s / 60) + t(" min ago", " мин назад");
+        return s + t(" s ago", " с назад");
+      };
       const vm = widget?.offline || widget?.names.length;
       const device = vm ? widget : chat.device;
       const deviceState = device?.offline ? "off" : device ? "on" : "unknown";
@@ -2445,7 +2681,7 @@
         (names ? " · " + names : "");
       const fromChat = t("Room chat", "Чат комнаты");
       const reported = vm ? "VibeMate" : device ? fromChat + " · " + age(device.at) : "";
-      const autoRules = widget?.rules.length ? widget.rules : chat.rules;
+      const autoRules = widgetRules || (storedMenu ? cachedRules(memory) : chat.rules);
       const saved = () =>
         menuRules(
           (profile?.slots || [])
@@ -2460,16 +2696,25 @@
       const next = manualRules || (autoRules.length ? autoRules : saved());
       sourceKind = manualRules
         ? "manual"
-        : widget?.rules.length
+        : widgetRules
           ? "widget"
-          : chat.rules.length
-            ? "chat"
-            : next.length
-              ? "saved"
-              : "";
+          : storedMenu
+            ? "cache"
+            : chat.rules.length
+              ? "chat"
+              : next.length
+                ? "saved"
+                : "";
       const menuSource = {
         manual: t("Pasted", "Вставлено"),
         widget: "VibeMate",
+        cache:
+          "VibeMate · " +
+          cacheLabel +
+          (memory ? " · " + age(memory.at) : "") +
+          (!device && memory?.names.length
+            ? t(" · Previously ", " · Ранее ") + memory.names.join(", ")
+            : ""),
         chat: fromChat + " · " + age(chat.menuAt),
         saved: t("Profile", "Профиль"),
       }[sourceKind];
@@ -2491,7 +2736,7 @@
         if (lastAutomatic && lastAutomatic !== automatic) changed = true;
         lastAutomatic = automatic;
       }
-      const key = JSON.stringify([sourceKind, next]);
+      const key = JSON.stringify([sourceKind === "cache" ? "widget" : sourceKind, next]);
       if (key !== menuId) {
         estimated = null;
         rules = next;
@@ -2501,6 +2746,12 @@
       if (deviceState === "off" && estimated?.real) estimated = null;
       lastDevice = deviceState;
       const warning = [
+        saveFailed
+          ? t(
+              "VibeMate menu could not be saved. Check storage.",
+              "Меню VibeMate не сохранено. Проверьте хранилище.",
+            )
+          : "",
         deviceState === "off"
           ? t(
               "Toy reported offline. Tips may still cost tokens.",
@@ -2580,9 +2831,7 @@
       const proposal = {
         limit: old?.limit ?? 0,
         patterns: old ? patternsFor(old, name) : [null, null, null, null],
-        slots: Array.from({ length: 12 }, (_, i) =>
-          rules[i] ? [rules[i].amount, rules[i].label, rules[i].seconds] : [0, "", 0],
-        ),
+        slots: menuSlots(rules),
       };
       if (!valid(proposal)) return;
       draft = { proposal, key: menuId };
@@ -2661,7 +2910,7 @@
     function savePattern(item) {
       const patterns = [...patternsFor(profile, name)];
       patterns[editingSlot] = item;
-      write(name, { ...profile, patterns });
+      write(name, { limit: profile.limit, slots: profile.slots, patterns });
     }
     $("designer").addEventListener("input", preview);
     click("discard", closeEditor);
@@ -2888,13 +3137,15 @@
             old &&
             writeConfig({ profiles: new Map([[key, old]]) }) !==
               writeConfig({ profiles: new Map([[key, p]]) });
-          if (changed) replace = true;
+          if (changed || old?.vibe) replace = true;
           preview.push(
-            (changed
-              ? t("Replace", "Заменить")
-              : old
-                ? t("Unchanged", "Без изменений")
-                : t("Add", "Добавить")) +
+            (old?.vibe
+              ? t("Replace auto profile with manual", "Заменить автопрофиль ручным")
+              : changed
+                ? t("Replace", "Заменить")
+                : old
+                  ? t("Unchanged", "Без изменений")
+                  : t("Add", "Добавить")) +
               " · " +
               key +
               t("\nSend without confirmation up to ", "\nБез подтверждения до ") +
@@ -2956,7 +3207,7 @@
             panel: incoming.panel ?? before.panel,
             layout: incoming.layout ?? before.layout,
           });
-          updates.push([storage, [...merged], [...before.profiles]]);
+          updates.push([storage, manualEntries(merged), manualEntries(before.profiles)]);
           saveConfig(updates);
         });
         refreshBudget();
@@ -3311,6 +3562,14 @@
       return JSON.stringify(prefsControl) === JSON.stringify(loadControls());
     }
     function unchanged() {
+      if (profile?.vibe) {
+        const widget = widgetMenu(name);
+        if (
+          widget?.rules.length &&
+          JSON.stringify(menuSlots(widget.rules)) !== JSON.stringify(profile.slots)
+        )
+          return false;
+      }
       return sameControls() && snapshot === JSON.stringify(load().get(name));
     }
     if (demo || name === starter) {
@@ -3884,6 +4143,7 @@
   // Rebuild from saved settings, with fresh input state and no live session.
   function replacePanel(next, options) {
     dispose?.();
+    if (current !== next) ignoredRooms.clear();
     current = next;
     dispose = next ? mount(next, options) : null;
   }

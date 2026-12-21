@@ -26,7 +26,7 @@ const profile = {
   patterns: [{ name: "Keep me", line: "2;3", seconds: 2, repeat: 1 }, null, null, null],
 };
 
-function setup({ language, saved }) {
+function setup({ language, saved, restored }) {
   const now = Date.now;
   window.timeOffset = 0;
   Date.now = () => now() + window.timeOffset;
@@ -34,9 +34,11 @@ function setup({ language, saved }) {
   Element.prototype.attachShadow = function () {
     return attach.call(this, { mode: "open" });
   };
-  const data = { "language.v1": language };
+  const data = restored ?? { "language.v1": language };
   if (saved) data["roomProfiles.v1"] = [["sample_room", saved]];
+  window.copyStore = () => structuredClone(data);
   window.profileWrites = 0;
+  window.widgetClicks = 0;
   window.GM_getValue = (key, fallback) => structuredClone(data[key] ?? fallback);
   window.GM_setValue = (key, value) => {
     if (key === "roomProfiles.v1") window.profileWrites++;
@@ -83,6 +85,38 @@ function setup({ language, saved }) {
   };
 }
 
+function addHiddenWidget(room) {
+  const widget = document.body.appendChild(document.createElement("lvs-content-ui"));
+  const root = widget.attachShadow({ mode: "open" });
+  root.addEventListener("click", () => window.widgetClicks++, true);
+  const entries = [
+    [1, "Нежный · 1s"],
+    [15, "Дразнящий · 5s"],
+    [50, "Дразнящий · 15s"],
+    [100, "Мощный · 30s"],
+    [250, "Интенсивный · 45s"],
+    [500, "Интенсивный · 90s"],
+  ];
+  root.innerHTML =
+    '<section class="tip-widget" style="display:none">' +
+    '<div class="tip-widget__title"><b></b></div>' +
+    '<div class="tip-widget__toy-status">Lush3</div>' +
+    '<div class="tip-widget__toy-status">Domi2</div>' +
+    '<div class="tip-widget__basic" hidden>' +
+    entries
+      .map(
+        ([price, effect]) =>
+          '<div class="tip-widget__rule"><div class="tip-widget__rule-main">' +
+          price +
+          '</div><div class="tip-widget__rule-sub">' +
+          effect +
+          "</div></div>",
+      )
+      .join("") +
+    "</div></section>";
+  root.querySelector(".tip-widget__title b").textContent = room;
+}
+
 async function run(page) {
   const url = "https://fixture.invalid/sample_room/";
   await page.route("**/*", (route) =>
@@ -98,21 +132,32 @@ async function run(page) {
       : route.abort(),
   );
   const rules = page.locator("#toyRules .toyRule");
-  async function load({ language = "en", saved = profile, texts = [connected, levels] } = {}) {
-    await page.goto(url);
-    await page.evaluate(setup, { language, saved });
+  async function load({
+    language = "en",
+    saved = profile,
+    texts = [connected, levels],
+    openToys = true,
+    reload = false,
+  } = {}) {
+    const restored = reload ? await page.evaluate(() => window.copyStore()) : undefined;
+    if (reload) await page.reload();
+    else await page.goto(url);
+    await page.evaluate(setup, { language, saved, restored });
     await page.evaluate((texts) => window.messages(texts), texts);
     await page.addScriptTag({ path: path.join(__dirname, "TipPad.user.js") });
+    await page.waitForSelector("#room");
+    if (!openToys) return;
     await page.click("#toysTab");
     await page.waitForSelector("#toys");
   }
   async function noTips() {
     const result = await page.evaluate(() => ({
       events: window.chatEvents,
+      widgetClicks: window.widgetClicks,
       draft: document.querySelector('[data-testid="chat-input"]').value,
       total: GM_getValue("sessionSpend.v1", 0),
     }));
-    assert.deepEqual(result, { events: [], draft: "", total: 0 });
+    assert.deepEqual(result, { events: [], widgetClicks: 0, draft: "", total: 0 });
   }
   const saved = () =>
     page.evaluate(() => new Map(GM_getValue("roomProfiles.v1", [])).get("sample_room"));
@@ -136,6 +181,41 @@ async function run(page) {
     await page
       .locator("main")
       .screenshot({ path: path.join(process.env.TIPPAD_SHOTS, name + ".png") });
+  }
+  async function checkAuto(language, last = 500) {
+    const cells = page.locator("#grid span");
+    await cells
+      .nth(5)
+      .filter({ hasText: String(last) })
+      .waitFor({ timeout: 4000 });
+    assert(await page.isVisible("#autoProfile"));
+    assert(await page.isHidden("#toys"));
+    assert.deepEqual(await cells.allTextContents(), [
+      "1",
+      "15",
+      "50",
+      "100",
+      "250",
+      String(last),
+      ...Array(6).fill("–"),
+    ]);
+    assert.equal(await page.locator("#grid span.ask").count(), 6);
+    assert.equal(await page.locator("#grid span.off").count(), 6);
+    assert.equal(await page.innerText("#mode"), language === "ru" ? "ТЕСТ" : "TEST");
+    assert.match(
+      await page.innerText("#summary"),
+      language === "ru" ? /Все суммы требуют подтверждения/ : /All amounts require confirmation/,
+    );
+    assert.equal(await page.evaluate(() => window.profileWrites), 0);
+    assert.equal(await saved(), undefined);
+    await noTips();
+  }
+  async function switchRoom(room) {
+    await page.evaluate((name) => {
+      history.pushState(null, "", "/" + name + "/");
+      document.querySelector('[data-testid="roomSubject-roomName"]').textContent = name;
+    }, room);
+    await page.locator("#room").filter({ hasText: room }).waitFor();
   }
   async function preview(limit, slots = expected) {
     await page.click("#toyCreate");
@@ -369,6 +449,13 @@ async function run(page) {
   await page
     .locator("lvs-content-ui .tip-widget__title b")
     .evaluate((el) => (el.textContent = "sample_room"));
+  // A new title alone is not evidence that the previous room's rows were replaced.
+  await page.waitForTimeout(1700);
+  assert.equal(await rules.count(), 0);
+  await page.locator("lvs-content-ui .tip-widget").evaluate((widget) => {
+    for (const button of widget.querySelectorAll(".tip-widget__rule"))
+      button.replaceWith(button.cloneNode(true));
+  });
   await rules
     .first()
     .filter({ hasText: /Gentle/ })
@@ -389,10 +476,124 @@ async function run(page) {
   assert.match(await page.innerText("#toyState"), /Disconnected/);
   assert(await page.isVisible("#toyWarning"));
   await page.locator("lvs-content-ui").evaluate((el) => el.remove());
-  await rules.first().waitFor({ state: "detached" });
-  assert.match(await page.innerText("#toyState"), /Unknown/);
+  await page
+    .locator("#toyState")
+    .filter({ hasText: /Unknown/ })
+    .waitFor();
+  assert.equal(await rules.count(), 2);
+  assert.match(await rules.first().innerText(), /Gentle/);
+  assert.match(await rules.nth(1).innerText(), /Pulse/);
+  assert.match(await page.innerText("#toySource"), /VibeMate/i);
   assert.deepEqual(await saved(), profile);
   assert.equal(await page.evaluate(() => window.profileWrites), 0);
+  await noTips();
+
+  // A late, closed widget can supply an automatic profile without entering Toys.
+  const emptyRoom = { saved: null, texts: [], openToys: false };
+  await load({ ...emptyRoom, language: "ru" });
+  await page.evaluate(addHiddenWidget, "sample_room");
+  await checkAuto("ru");
+  await shot("auto-room");
+
+  await load(emptyRoom);
+  await page.evaluate(addHiddenWidget, "other_room");
+  await page.waitForTimeout(1150);
+  assert(await page.isHidden("#autoProfile"));
+  assert(await page.isDisabled("#arm"));
+  assert.equal(await page.locator("#grid span").count(), 0);
+  await noTips();
+  await page
+    .locator("lvs-content-ui .tip-widget__title b")
+    .evaluate((el) => (el.textContent = "sample_room"));
+  // A new title alone is not evidence that the previous room's rows were replaced.
+  await page.waitForTimeout(1700);
+  assert.equal(await rules.count(), 0);
+  await page.locator("lvs-content-ui .tip-widget").evaluate((widget) => {
+    for (const button of widget.querySelectorAll(".tip-widget__rule"))
+      button.replaceWith(button.cloneNode(true));
+  });
+  await checkAuto("en");
+  await shot("auto-room-en");
+  assert(await page.isHidden("lvs-content-ui .tip-widget"));
+
+  // A menu update in TEST must preserve the open tab and replace the grid.
+  await page.click("#toysTab");
+  await rules.nth(5).waitFor();
+  assert.match(await page.innerText("#toyState"), /Lush3/);
+  assert.match(await page.innerText("#toyState"), /Domi2/);
+  await page
+    .locator("lvs-content-ui .tip-widget__rule-main")
+    .nth(5)
+    .evaluate((el) => (el.textContent = "510"));
+  await rules.nth(5).filter({ hasText: /510/ }).waitFor();
+  await page.click("#singleTab");
+  await checkAuto("en", 510);
+  await page.locator("lvs-content-ui").evaluate((el) => el.remove());
+  await page.waitForTimeout(1150);
+  await checkAuto("en", 510);
+
+  // A full reload restores only the userscript store, without injecting a widget.
+  await load({ ...emptyRoom, reload: true });
+  await checkAuto("en", 510);
+  await switchRoom("other_room");
+  assert(await page.isHidden("#autoProfile"));
+  assert(await page.isDisabled("#arm"));
+  assert.equal(await page.locator("#grid span").count(), 0);
+  await switchRoom("sample_room");
+  await checkAuto("en", 510);
+
+  // A change to a live auto profile disarms before rebinding any buttons.
+  await page.evaluate(addHiddenWidget, "sample_room");
+  await checkAuto("en");
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await page.locator("#mode").filter({ hasText: "LIVE" }).waitFor();
+  await page
+    .locator("lvs-content-ui .tip-widget__rule-main")
+    .nth(5)
+    .evaluate((el) => (el.textContent = "555"));
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  await checkAuto("en", 555);
+
+  // An explicit profile takes precedence over both stored and fresh widget rules.
+  await load({ ...emptyRoom, reload: true, saved: profile });
+  await page.evaluate(addHiddenWidget, "sample_room");
+  await page.click("#toysTab");
+  await rules.nth(5).filter({ hasText: /500/ }).waitFor();
+  await page.click("#singleTab");
+  assert(await page.isHidden("#autoProfile"));
+  assert.deepEqual(await page.locator("#grid span.free").allTextContents(), ["2", "15"]);
+  assert.equal(await page.locator("#grid span.off").count(), 10);
+  assert.deepEqual(await saved(), profile);
+  assert.equal(await page.evaluate(() => window.profileWrites), 0);
+  await noTips();
+
+  await load(emptyRoom);
+  await page.evaluate(() => {
+    const el = document.createElement("lvs-content-ui");
+    document.body.append(el);
+    el.attachShadow({ mode: "open" }).innerHTML =
+      '<section class="tip-widget" hidden><div class="tip-widget__title"><b>sample_room</b></div>' +
+      '<span class="tip-widget__room-empty">Checking toys...</span>' +
+      '<div class="tip-widget__rule"><span class="tip-widget__rule-main">15</span><span class="tip-widget__rule-sub">Gentle · 5s</span></div>' +
+      '<div class="tip-widget__rule"><span class="tip-widget__rule-main">15</span><span class="tip-widget__rule-sub"><svg class="special-icon wave"></svg> · 20s</span></div></section>';
+  });
+  await page.waitForTimeout(1750);
+  assert(await page.isDisabled("#arm"));
+  assert(await page.isHidden("#autoProfile"));
+  await page.locator("lvs-content-ui .tip-widget__room-empty").evaluate((el) => el.remove());
+  await page.waitForSelector("#autoProfile");
+  await page.click("#settings");
+  assert.equal(await page.inputValue("#list"), "sample_room");
+  assert.equal(
+    await page.locator("#entries .entry input:not([type=number])").first().inputValue(),
+    "Wave",
+  );
+  page.once("dialog", (d) => d.accept());
+  await page.click("#remove");
+  await page.waitForSelector("#editor", { state: "hidden" });
+  await page.waitForTimeout(1650);
+  assert(await page.isHidden("#autoProfile"));
   await noTips();
 }
 
@@ -408,7 +609,7 @@ async function test() {
     page.on("pageerror", (error) => errors.push(error.message));
     await run(page);
     assert.deepEqual(errors, []);
-    console.log("Toy menus, trusted sources, practice timer and explicit profile updates passed");
+    console.log("Toy menus, trusted sources, timers, manual and automatic room profiles passed");
   } finally {
     await browser.close();
   }
