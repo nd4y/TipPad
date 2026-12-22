@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.13.0
+// @version      1.14.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  One-handed gamepad tips and customizable sequences. Starts in test mode.
@@ -180,6 +180,7 @@
     switchMode,
     getLayout = () => layouts.both,
     feedback = () => {},
+    repeatWarning = () => "",
   ) {
     const left = [13, 15, 14, 12],
       right = [0, 1, 2, 3];
@@ -188,12 +189,14 @@
       last = null,
       since = 0,
       neutral = null,
+      warning = "",
       pending,
       modifier,
       button,
       deadline;
     function reset(message) {
       pending = null;
+      warning = "";
       last = null;
       phase = "blocked";
       neutral = null;
@@ -282,14 +285,15 @@
           return;
         }
         if (now - since < 25) return cancel();
-        if (pending.amount <= profile.limit) return finish();
+        warning = repeatWarning(pending);
+        if (!warning && pending.amount <= profile.limit) return finish();
         since = now;
         deadline = now + 7000;
         phase = "clear";
         feedback("request");
       }
       const prompt = (msg) =>
-        show(describe(pending) + " · " + msg, Math.ceil((deadline - now) / 1000));
+        show(warning + describe(pending) + " · " + msg, Math.ceil((deadline - now) / 1000));
       const instruction = () =>
         prompt(
           t("Tap ", "Коротко ") +
@@ -727,7 +731,7 @@
   // Viewer-side observations are hints. None of these inputs can send a tip
   // or change a saved binding. Only parse fixed, bounded formats.
   const effects = [
-    ["Random time", /random\s*time|случайное время/i],
+    ["Random time", /random\s*time|случайное время|рандомное время/i],
     ["Random", /\brandom\b|рандом|случайн/i],
     ["Earthquake", /\bearthquake\b|ступени|землетрясение/i],
     ["Fireworks", /\bfireworks?\b|всплески|фейерверк/i],
@@ -738,6 +742,22 @@
     ["Medium", /\b(?:medium|tease|teasing)\b|средн|дразнящ/i],
     ["Low", /\b(?:low|gentle|light)\b|нежн|слаб/i],
   ];
+  // Keep bounds in the portable slot label. A range never becomes an exact
+  // duration, rate or timer, even when the lower and upper bounds coincide.
+  function randomLabel(effect, detail) {
+    const match = detail.match(
+      /(?:^|[^\d.,+-])(\d{1,5})\s*(?:~|-|to\b|до)\s*(\d{1,5})\s*(seconds?|secs?|s\b|секунд[ыау]?|сек|с(?![а-я]))?(?=$|[\s|·)])/i,
+    );
+    if (!match) return effect;
+    const min = Number(match[1]),
+      max = Number(match[2]);
+    const timed = effect === "Random time" || !!match[3];
+    if (!whole(min, max) || !whole(max, timed ? 86400 : 4)) return effect;
+    return (timed ? "Random time " : "Random ") + min + "-" + max + (timed ? "s" : "");
+  }
+  const randomBounds = (label) =>
+    /^(?:Random [1-4]-[1-4]|Random time \d{1,5}-\d{1,5}s)$/.test(label) &&
+    randomLabel("Random", label) === label;
   function parseRule(raw) {
     if (raw.length > 300 || /[;\r\n]/.test(raw)) return;
     const line = raw
@@ -790,7 +810,7 @@
       return;
     const seconds = variable ? 0 : (minutes ?? 0) * 60 + (secs ?? 0);
     if (!variable && !whole(seconds, 86400)) return;
-    return { start, end, label: effect, seconds };
+    return { start, end, label: variable ? randomLabel(effect, detail) : effect, seconds };
   }
   function parseMenu(text) {
     if (!text || text.length > 8192) return [];
@@ -899,6 +919,7 @@
           label.length > 40 ||
           !(
             effects.some(([key]) => key === label) ||
+            (seconds === 0 && randomBounds(label)) ||
             /^(?:Gentle|Tease|Intense|Powerful)$/i.test(label)
           ) ||
           !(whole(seconds, 86400) || (seconds === 0 && label.startsWith("Random"))) ||
@@ -928,7 +949,7 @@
       throw Error(t("Could not save the VibeMate menu", "Не удалось сохранить меню VibeMate"));
   }
 
-  function widgetMenu(name) {
+  function roomWidget() {
     const roots = [
       document.querySelector("lvs-content-ui"),
       document.fullscreenElement?.querySelector('[data-lvs-fullscreen-host="1"]'),
@@ -942,11 +963,42 @@
     if (titles.length !== 1) return;
     const owner = titles[0].textContent.trim().toLowerCase();
     if (!roomOK(owner)) return;
+    return { widget, owner };
+  }
+
+  // VibeMate 1.6.2 mounts the active Auto Tip panel next to the widget.
+  // An Auto tab with a filled-in form or a pause icon is not a running plan.
+  function runningAutoTip(name, context = roomWidget()) {
+    if (!context || context.owner !== name) return;
+    const { widget } = context;
+    const panels = [...widget.parentNode.querySelectorAll("section.auto-tip-floating")].filter(
+      (el) =>
+        el.parentNode === widget.parentNode &&
+        !el.matches(".auto-tip-floating-leave-active,.auto-tip-floating-leave-to") &&
+        visible(el),
+    );
+    if (!panels.length) return;
+    const stats =
+      panels.length === 1 ? panels[0].querySelectorAll(".auto-tip-floating__stats b") : [];
+    const values = [...stats].map((el) => {
+      const match = el.textContent.trim().match(/^(\d{1,9})\s*(?:TKS?|tokens?|ток\.?)$/i);
+      return match ? Number(match[1]) : NaN;
+    });
+    return values.length === 2 && values.every(Number.isSafeInteger)
+      ? { sent: values[0], remaining: values[1] }
+      : {};
+  }
+  function widgetMenu(name, context = roomWidget()) {
+    if (!context) return;
+    const { widget, owner } = context;
     const names = [...widget.querySelectorAll(".tip-widget__toy-status")]
       .slice(0, 8)
       .map((n) => n.textContent.trim())
       .filter(deviceName);
     const empty = widget.querySelector(".tip-widget__room-empty")?.textContent.trim();
+    if (/^(?:checking toys|проверка (?:игрушек|устройств))[.…]*$/i.test(empty || "")) {
+      return owner === name ? { loading: true, rules: [], complete: false, names: [] } : undefined;
+    }
     const offline = /^(?:model has no toy connected|у модели не подключена игрушка)[.!]?$/i.test(
       empty || "",
     );
@@ -976,7 +1028,7 @@
       const row = parseRule(amount + " | " + (key || "") + " " + sub.textContent.trim());
       if (row) {
         const display = sub.textContent.match(/\b(Gentle|Tease|Intense|Powerful)\b/i);
-        if (display) row.label = display[1];
+        if (display && !row.label.startsWith("Random")) row.label = display[1];
         if (icon) row.special = true;
         rows.push(row);
       } else complete = false;
@@ -998,7 +1050,8 @@
     const effective = rows
       .filter((r) => r.special || r.excluded || !special.has(r.start))
       .map(({ special, ...rule }) => rule);
-    return { names, offline, rules: menuRules(effective), complete };
+    const onlyCommands = effective.length > 0 && effective.every((row) => row.excluded);
+    return { names, offline, rules: menuRules(effective), complete, onlyCommands };
   }
   const seenRooms = new WeakMap();
   const observed = new WeakMap();
@@ -1264,6 +1317,7 @@
   }
 
   const controlsKey = "controls.v1",
+    attemptsKey = "attempts.v1",
     spendKey = "sessionSpend.v1",
     ownerKey = "sessionOwner.v1";
   function loadControls() {
@@ -1788,6 +1842,18 @@
         #tabs button{padding-inline:3px;flex:1 1 auto}
         #autoProfile{margin:7px 0 2px;color:#a2f5df;font-size:12px;font-weight:600}
         #autoProfile.cached{color:#ffdbac}
+        #roomDevice{font-size:12px;margin:5px 0;color:#c9c4dc;overflow-wrap:anywhere}
+        #roomDevice.on{color:#94ead1}
+        #roomDevice.off{color:#ffb8ae}
+        #panel:has(#toys:not([hidden])) #roomDevice{display:none}
+        #autoTipWarning,#menuChanges{background:#372b21;border:1px solid #795337;color:#ffdbac;border-radius:9px;
+          padding:8px 10px;margin:7px 0;font-size:13px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+        #autoTipWarning{white-space:pre-line;line-height:1.5}
+        #menuChanges .row{justify-content:space-between;gap:4px}
+        #menuChanges button{flex:none;font-size:12px;padding:3px 7px}
+        #menuDiff{margin:4px 0 0;white-space:pre-line;max-height:105px;overflow:auto;line-height:1.5}
+        #menuDiff b{display:inline-block;margin-right:6px;color:#fff3df}
+        #menuDiff div+div{border-top:1px solid #654c38;padding-top:4px;margin-top:4px}
         #toyIdentity{display:grid;gap:2px;background:#20202d;padding:9px 10px;border-radius:9px;margin:9px 0}
         #toyState.connected,.toyRule.best .price{color:#89e6ce}
         #toyWarning,#toyClock,#toyProposal{font-size:13px;padding:8px;margin:7px 0;border-radius:8px}
@@ -1951,6 +2017,12 @@
           <div id="status" role="status" aria-live="polite"></div>
           <div id="budget"></div>
           <div id="autoProfile" hidden></div>
+          <div id="roomDevice" role="status" hidden></div>
+          <div id="autoTipWarning" role="alert" hidden></div>
+          <div id="menuChanges" hidden>
+            <div class="row"><b>${t("Menu changed", "Меню изменилось")}</b><button id="dismissMenu">${t("Dismiss", "Скрыть")}</button></div>
+            <div id="menuDiff" tabindex="0" role="status"></div>
+          </div>
           <div id="toyWarning" role="alert" hidden></div>
           <div id="toyClock" hidden></div>
           <section id="toys" hidden aria-labelledby="toysTab">
@@ -2100,13 +2172,106 @@
             tokenCount(Math.max(0, prefsControl.limit - spent)),
         );
     }
-    // Reserve immediately before the click. A missing receipt cannot establish
-    // that an attempt was free, so only a manual reset clears the total.
+    // Store only the room, amount and time. A tab reload or mode switch must not
+    // bypass confirmation. A matching balance change never refunds the budget.
+    function attempts() {
+      const records = GM_getValue(attemptsKey, []);
+      if (
+        !Array.isArray(records) ||
+        records.length > 128 ||
+        records.some(
+          (r) =>
+            !Array.isArray(r) ||
+            r.length !== 3 ||
+            !roomOK(r[0]) ||
+            !whole(r[1], 999999) ||
+            !Number.isSafeInteger(r[2]) ||
+            r[2] <= 0,
+        )
+      )
+        throw Error(t("Cannot verify recent attempts", "Не удалось проверить последние попытки"));
+      return records;
+    }
+    const recent = (r) => Date.now() - r[2] < 60000;
+    function repeatWarning(tip) {
+      if (!live || (prefsControl.limit && spent + tip.amount > prefsControl.limit)) return "";
+      const match = attempts()
+        .reverse()
+        .find(
+          (r) =>
+            r[0] === name &&
+            recent(r) &&
+            (tip.steps ? tip.steps.some((step) => step.amount === r[1]) : tip.amount === r[1]),
+        );
+      if (!match) return "";
+      const ago = Math.max(0, Math.floor((Date.now() - match[2]) / 1000));
+      return (
+        t("Unconfirmed ", "Не подтверждено ") +
+        tokenCount(match[1]) +
+        " · " +
+        ago +
+        t(
+          " s ago. Check the balance before repeating. ",
+          " с назад. Проверьте баланс перед повтором. ",
+        )
+      );
+    }
+    let receipt;
+    function matchedAttempt(record) {
+      session.check();
+      const before = attempts();
+      const index = before.findLastIndex(
+        (r) => r[0] === name && r[1] === record[1] && r[2] === record[2],
+      );
+      if (index < 0) return;
+      const after = before.filter((r, i) => i !== index && recent(r));
+      saveConfig([[attemptsKey, after, before]]);
+    }
+    function checkSingleBalance() {
+      if (!receipt) return;
+      if (
+        !live ||
+        receipt.epoch !== epoch ||
+        Date.now() - receipt.record[2] > 5000 ||
+        !focused() ||
+        !receiver(name) ||
+        runningAutoTip(name)
+      ) {
+        receipt = null;
+        return;
+      }
+      let current;
+      try {
+        current = balance();
+      } catch {
+        receipt = null;
+        return;
+      }
+      if (current === receipt.before) return;
+      const { before, record } = receipt;
+      receipt = null;
+      if (current === before - record[1]) matchedAttempt(record);
+    }
+    // Reserve and record immediately before a click. Neither a clear composer
+    // nor an exception can establish that the attempted tip cost nothing.
     function accountAttempt(amount) {
       checkBudget(amount);
-      writeSpend(spent + amount);
+      receipt = null;
+      const before = attempts();
+      const record = [name, amount, Date.now()];
+      const next = before.filter(recent);
+      if (next.length >= 128)
+        throw Error(t("Wait before trying again", "Подождите перед повтором"));
+      next.push(record);
+      if (!Number.isSafeInteger(spent + amount))
+        throw Error(t("Invalid total", "Некорректный итог"));
+      saveConfig([
+        [attemptsKey, next, before],
+        [spendKey, spent + amount, spent],
+      ]);
       spent += amount;
       drawBudget();
+      return record;
     }
     function reportAttempt(message) {
       if (live && prefsControl.limit && spent >= prefsControl.limit)
@@ -2361,6 +2526,7 @@
         () => selectMode(!series),
         () => layout,
         signal,
+        repeatWarning,
       );
       $("patterns").replaceChildren();
       plans?.forEach((tip, i) => {
@@ -2530,7 +2696,10 @@
           latest.delete(key);
         }
         GM_setValue(storage, manualEntries(latest));
-        if (draft) changed = false;
+        if (draft || (key === name && !p)) {
+          changed = false;
+          $("menuChanges").hidden = true;
+        }
         closeEditor();
       } catch (e) {
         $($("designer").hidden ? "error" : "invalid").textContent = e.message;
@@ -2557,6 +2726,61 @@
       $("toysTab").setAttribute("aria-pressed", String(open));
       $("singleTab").setAttribute("aria-pressed", String(!series && !open));
       if (!open) $("toyPaste").open = false;
+    }
+    click("dismissMenu", () => {
+      $("menuChanges").hidden = true;
+      changed = false;
+      refreshToys();
+    });
+    const conflictMessage = t(
+      "VibeMate Auto Tip · live sequences blocked",
+      "VibeMate Auto Tip · отправка серий заблокирована",
+    );
+    function displayAutoTip(plan) {
+      const bar = $("autoTipWarning");
+      bar.hidden = !plan;
+      if (!plan) return;
+      receipt = null;
+      const message =
+        conflictMessage +
+        (plan.remaining === undefined
+          ? ""
+          : t("\nSent ", "\nОтправлено ") +
+            tokenCount(plan.sent) +
+            t(" · Remaining ", " · Осталось ") +
+            tokenCount(plan.remaining));
+      if (bar.textContent !== message) bar.textContent = message;
+      if (active?.real) stop(conflictMessage);
+    }
+    function checkAutoTip() {
+      const plan = runningAutoTip(name);
+      if (!plan) return;
+      displayAutoTip(plan);
+      throw Error(conflictMessage);
+    }
+    function compareMenus(before, after, mapped = false) {
+      if (!before || JSON.stringify(before) === JSON.stringify(after)) return;
+      const describeRow = (slot) =>
+        slot
+          ? tokenCount(slot[0]) + " · " + slot[1] + (slot[2] ? " · " + durationText(slot[2]) : "")
+          : "–";
+      const diff = [];
+      for (let i = 0; i < Math.max(before.length, after.length); i++) {
+        if (JSON.stringify(before[i]) === JSON.stringify(after[i])) continue;
+        const line = document.createElement("div");
+        if (mapped && i < 12) {
+          const key = document.createElement("b");
+          key.textContent =
+            (i < 4 ? "" : layout.rows[Math.floor(i / 4)] + " + ") + layout.keys[i % 4];
+          line.append(key, " ");
+        }
+        line.append(describeRow(before[i]) + " → " + describeRow(after[i]));
+        diff.push(line);
+      }
+      if (!diff.length) return;
+      $("menuDiff").replaceChildren(...diff);
+      $("menuDiff").scrollTop = 0;
+      $("menuChanges").hidden = false;
     }
     function drawRules() {
       const table = JSON.stringify([menuId, layout.type, profile?.slots, language]);
@@ -2601,9 +2825,14 @@
           use.textContent = "→ " + r.amount;
           price.append(use);
         }
-        label.textContent = r.label;
+        const bounds = randomBounds(r.label);
+        label.textContent = bounds ? r.label.slice(0, r.label.lastIndexOf(" ") + 1) : r.label;
         const sub = document.createElement("small");
-        sub.textContent = r.seconds ? durationText(r.seconds) : t("Variable", "Случайно");
+        sub.textContent = bounds
+          ? r.label.slice(r.label.lastIndexOf(" ") + 1)
+          : r.seconds
+            ? durationText(r.seconds)
+            : t("Variable", "Случайно");
         label.append(sub);
         if (bindings[i].length) key.append(...bindings[i]);
         else key.textContent = "–";
@@ -2669,11 +2898,14 @@
       }
     }
     let recentMenu,
+      previousChat,
       candidate = "",
       candidateSince = 0,
       saveFailed = false;
     function observeWidget(widget, now) {
-      if (!widget?.rules.length || name === starter) {
+      // An explicit command-only menu supersedes cached amounts. An unloaded
+      // widget does not. Never let a new Pause/Clear inherit an old binding.
+      if ((!widget?.rules.length && !widget?.onlyCommands) || name === starter) {
         candidate = "";
         return;
       }
@@ -2700,7 +2932,9 @@
       }
       if (now - candidateSince < 400 || !widget.complete) return;
       if (ignoredRooms.has(name)) return;
-      recentMenu = entry;
+      compareMenus((recentMenu || cached)?.slots, slots, profile?.vibe);
+      recentMenu = slots.length ? entry : undefined;
+      if (!slots.length && !cached && !profile?.vibe) return;
       if (
         saveFailed ||
         busy ||
@@ -2733,8 +2967,8 @@
           render();
           return;
         }
-        storeRoom(name, entry);
-        cached = entry;
+        storeRoom(name, recentMenu);
+        cached = recentMenu;
         if (!profile || different) {
           const keepToys = !$("toys").hidden;
           render();
@@ -2747,9 +2981,12 @@
 
     function refreshToys() {
       const now = Date.now();
+      const oldDiff = $("menuDiff").firstChild;
       const eligible = !demo && receiver(name);
       const chat = eligible ? readChatMenu(now) : { rules: [] };
-      const widget = eligible ? widgetMenu(name) : null;
+      const context = eligible ? roomWidget() : null;
+      const widget = context ? widgetMenu(name, context) : null;
+      displayAutoTip(context && runningAutoTip(name, context));
       observeWidget(widget, now);
       const memory = recentMenu || cached;
       const widgetRules =
@@ -2774,25 +3011,47 @@
         if (s >= 60) return Math.floor(s / 60) + t(" min ago", " мин назад");
         return s + t(" s ago", " с назад");
       };
-      const vm = widget?.offline || widget?.names.length;
+      const vm = widget?.loading || widget?.offline || widget?.names.length;
       const device = vm ? widget : chat.device;
-      const deviceState = device?.offline ? "off" : device ? "on" : "unknown";
+      const deviceState = widget?.loading
+        ? "loading"
+        : device?.offline
+          ? "off"
+          : device
+            ? "on"
+            : "unknown";
       const names = device?.names.join(", ");
       const description =
         (device && !vm ? t("Reported · ", "По сообщению · ") : "") +
-        (deviceState === "off"
-          ? t("Disconnected", "Отключено")
-          : device
-            ? t("Connected", "Подключено")
-            : t("Unknown", "Статус неизвестен")) +
+        (deviceState === "loading"
+          ? t("Checking toys…", "Проверка устройств…")
+          : deviceState === "off"
+            ? t("Disconnected", "Отключено")
+            : device
+              ? t("Connected", "Подключено")
+              : t("Unknown", "Статус неизвестен")) +
         (names ? " · " + names : "");
       const fromChat = t("Room chat", "Чат комнаты");
       const reported = vm ? "VibeMate" : device ? fromChat + " · " + age(device.at) : "";
+      const badge = $("roomDevice");
+      badge.hidden = !(device || wasOnline || memory?.names.length);
+      const deviceText = (vm ? "VibeMate · " : "") + description;
+      if (badge.textContent !== deviceText) badge.textContent = deviceText;
+      if (badge.className !== deviceState) badge.className = deviceState;
+      if (!widgetRules && !storedMenu && chat.rules.length) {
+        const slots = chat.rules.map((r) => [
+          r.start === r.end ? r.start : r.start + "-" + r.end,
+          r.label,
+          r.seconds,
+        ]);
+        compareMenus(previousChat, slots);
+        previousChat = slots;
+      }
       const autoRules = widgetRules || (storedMenu ? cachedRules(memory) : chat.rules);
       const saved = () =>
         menuRules(
           (profile?.slots || [])
-            .filter(([n, label, s]) => n && label && s)
+            .filter(([n, label, s]) => n && label && (s || randomBounds(label)))
             .map(([n, label, s]) => ({
               start: n,
               end: n,
@@ -2850,7 +3109,7 @@
         menuId = key;
       }
       if (deviceState === "on") wasOnline = true;
-      if (deviceState === "off" && estimated?.real) estimated = null;
+      if ((deviceState === "off" || deviceState === "loading") && estimated?.real) estimated = null;
       lastDevice = deviceState;
       const warning = [
         saveFailed
@@ -2867,7 +3126,7 @@
           : wasOnline && !device
             ? t("Toy status no longer available.", "Статус устройства больше недоступен.")
             : "",
-        changed
+        changed && $("menuChanges").hidden
           ? t("Menu changed. Review your buttons.", "Меню изменилось. Проверьте кнопки.")
           : "",
       ]
@@ -2876,6 +3135,17 @@
       $("toyWarning").hidden = !warning;
       if ($("toyWarning").textContent !== warning) $("toyWarning").textContent = warning;
       $("toyCreate").disabled = !rules.length || sourceKind === "saved" || !!busy;
+      const change = $("menuDiff").firstChild;
+      if (
+        change &&
+        change !== oldDiff &&
+        view.hiddenPanel() &&
+        !active &&
+        !machine?.pending &&
+        !busy &&
+        !arming
+      )
+        status(t("Menu changed · ", "Меню изменилось · ") + change.textContent);
       drawRules();
       updateClock();
     }
@@ -3735,7 +4005,7 @@
       if (profile?.vibe) {
         const widget = widgetMenu(name);
         if (
-          widget?.rules.length &&
+          (widget?.rules.length || widget?.onlyCommands) &&
           JSON.stringify(menuSlots(widget.rules)) !== JSON.stringify(profile.slots)
         )
           return false;
@@ -3975,7 +4245,10 @@
       $("freeze").disabled = false;
       const guard = () => {
         if (disposed || active !== run || epoch !== run.epoch) throw Error(t("Cancel", "Отмена"));
-        if (run.real) checkBudget();
+        if (run.real) {
+          checkAutoTip();
+          checkBudget();
+        }
         const pad = readPad();
         if (
           !focused() ||
@@ -4046,7 +4319,7 @@
           showRun(t("Step ", "Шаг ") + (run.done + 1) + " · " + tokenCount(step.amount));
           if (run.real) {
             await sendChatTip(step.amount, checkStep, () => {
-              accountAttempt(step.amount);
+              run.record = accountAttempt(step.amount);
               run.awaiting = true;
             });
             guard();
@@ -4068,6 +4341,7 @@
               if (current === expected - step.amount) break;
               await pause(75);
             }
+            matchedAttempt(run.record);
             run.awaiting = false;
           }
           expected -= step.amount;
@@ -4095,6 +4369,9 @@
       if (live) {
         try {
           checkBudget(tip.amount);
+          if (tip.steps) checkAutoTip();
+          if (held === null && repeatWarning(tip))
+            return stop(t("Check the previous attempt", "Проверьте предыдущую попытку"));
         } catch (e) {
           return stop(e.message);
         }
@@ -4136,8 +4413,21 @@
           );
       };
       try {
-        await sendChatTip(tip.amount, guard, () => accountAttempt(tip.amount));
+        let record, before;
+        await sendChatTip(tip.amount, guard, () => {
+          // Auto Tip can change the balance by the very same amount.
+          try {
+            if (!runningAutoTip(name)) before = balance();
+          } catch {
+            /* A repeat will require confirmation. */
+          }
+          record = accountAttempt(tip.amount);
+        });
         if (epoch !== startEpoch) return;
+        if (before !== undefined) {
+          receipt = { before, record, epoch };
+          checkSingleBalance();
+        }
         estimate(tip.amount, true);
         reportAttempt(
           t("Sent /tip to chat · ", "Команда /tip передана в чат · ") +
@@ -4240,8 +4530,10 @@
         if (now >= nextRefresh) {
           nextRefresh = now + 500;
           try {
-            if (live) checkBudget();
-            else if (!arming && $("sessionEditor").hidden) {
+            if (live) {
+              checkBudget();
+              checkSingleBalance();
+            } else if (!arming && $("sessionEditor").hidden) {
               refreshBudget();
               if (
                 profile?.vibe &&
@@ -4374,6 +4666,7 @@
           $("toyClock").hidden = true;
           $("toyState").textContent = t("Unknown", "Статус неизвестен");
           $("toyState").classList.remove("connected");
+          $("roomDevice").hidden = true;
           $("toySource").textContent = t("Menu unavailable", "Меню недоступно");
           $("toyCreate").disabled = true;
         }
