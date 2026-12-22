@@ -418,6 +418,7 @@ async function browserTest() {
         "panelView.v1": "panelView",
         "controls.v1": "prefsControl",
         "sessionSpend.v1": "spent",
+        "attempts.v1": "attempts",
         "sessionOwner.v1": "owner",
       };
       window.GM_getValue = (k, d) => structuredClone(window[fields[k]] ?? d);
@@ -1620,11 +1621,21 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await key([], 1200);
   assert.equal((await sent()).length, 8);
   await page.evaluate(() => (saved[1][1].limit = 15));
+  const confirmUncertainSeries = async () => {
+    assert.match(await status(), /Не подтверждено 2 ток.*Серия.*9 ток/);
+    const before = await sent();
+    await key([5]);
+    await key([]);
+    await key([5], 1150);
+    assert.deepEqual(await sent(), before, "wait for release even when repeating a small sequence");
+    await key([], 350);
+  };
   for (const mode of ["extra", "stall", "open"]) {
     await page.evaluate((b) => (window.behavior = b), mode);
     const before = (await sent()).length;
     await arm();
     await tap();
+    if (mode !== "extra") await confirmUncertainSeries();
     await key([], mode === "stall" ? 5350 : 1100);
     assert.equal((await sent()).length, before + 1, mode);
     assert.equal(await page.innerText("#mode"), "ТЕСТ", mode);
@@ -1637,6 +1648,7 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await page.evaluate(() => (window.behavior = "stall"));
   await arm();
   await tap();
+  await confirmUncertainSeries();
   await key([4]);
   await key([], 100);
   assert.match(await status(), /Пауза · Проверяем баланс/);
@@ -1674,6 +1686,7 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   assert.equal((await sent()).length, previous);
   await arm();
   await tap();
+  await confirmUncertainSeries();
   await page.evaluate(
     () =>
       (document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "another_room"),
@@ -1687,6 +1700,7 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   });
   await arm();
   await tap();
+  await confirmUncertainSeries();
   const switchButton = page.locator('[data-layout="xbox"]');
   const target = await switchButton.boundingBox();
   await page.mouse.move(target.x + 8, target.y + 8);

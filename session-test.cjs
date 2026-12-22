@@ -213,6 +213,17 @@ async function test() {
     await b.waitForFunction(() => GM_getValue("sessionSpend.v1") === 0);
     await b.click("#closeSession");
     await showing(b, "#budget", /Осталось 120/);
+    // A reload and manual session reset must not erase a possible duplicate.
+    await arm(b);
+    await tap(b);
+    await showing(b, "#status", /Не подтверждено 40 ток/);
+    assert.deepEqual(await writes(b), []);
+    await b.keyboard.press("Escape");
+    await showing(b, "#mode", "ТЕСТ");
+    await b.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 61000;
+    });
     // A claim replaced by a different host must fail even if the native lock
     // is still held. An expired claim can be reclaimed without resetting spend.
     await arm(b);
@@ -239,7 +250,16 @@ async function test() {
     assert.deepEqual(await sent(b), []);
     assert.equal(await b.inputValue('[data-testid="chat-input"]'), "");
     assert.equal(await spent(b), 0);
+    assert(
+      !(await b.evaluate(() =>
+        GM_getValue("attempts.v1", []).some((r) => r[2] > Date.now() - 60000),
+      )),
+    );
     await load(b);
+    await b.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 61000;
+    });
     await b.click("#session");
     await b.fill("#sessionLimit", "40");
     await b.click("#saveSession");

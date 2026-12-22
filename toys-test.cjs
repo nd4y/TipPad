@@ -62,6 +62,11 @@ function setup({ language, saved, restored }) {
   chat.querySelector('[data-testid="send-button"]').addEventListener("click", () => {
     const input = chat.querySelector('[data-testid="chat-input"]');
     window.commands.push(input.value);
+    const tip = input.value.match(/^\/tip (\d+)$/);
+    if (tip) {
+      const balance = document.querySelector('[data-testid="header-token-balance"]');
+      balance.textContent = parseInt(balance.textContent, 10) - Number(tip[1]) + " tokens";
+    }
     input.value = "";
   });
   for (const event of ["click", "input"]) {
@@ -121,6 +126,53 @@ function addHiddenWidget(room) {
       .join("") +
     "</div></section>";
   root.querySelector(".tip-widget__title b").textContent = room;
+}
+
+function addRangeWidget({ room = "sample_room", updated = false } = {}) {
+  const host = document.body.appendChild(document.createElement("lvs-content-ui"));
+  const root = host.attachShadow({ mode: "open" });
+  root.addEventListener("click", () => window.widgetClicks++, true);
+  const row = (tokens, text, type = "") =>
+    '<button type="button" class="tip-widget__rule">' +
+    '<span class="tip-widget__rule-main">' +
+    tokens +
+    "</span>" +
+    '<span class="tip-widget__rule-sub">' +
+    (type
+      ? '<div class="special-icon-content"><svg class="special-icon ' + type + '"></svg></div>'
+      : "") +
+    "<span>" +
+    text +
+    "</span></span></button>";
+  root.innerHTML =
+    '<div><section class="tip-widget" style="display:none">' +
+    '<header class="tip-widget__header"><h2 class="tip-widget__title"><b></b></h2>' +
+    '<p class="tip-widget__room"><span class="tip-widget__toy-status"><span>Lush3</span></span></p></header>' +
+    '<div class="tip-widget__panel"><div class="tip-widget__rules">' +
+    row(44, " · Level 1~4", "random") +
+    row(88, " · 5~20s", "randomTime") +
+    (updated ? row(110, "Powerful · 40s") : row(100, "Gentle · 15s")) +
+    "</div></div></section></div>";
+  root.querySelector(".tip-widget__title b").textContent = room;
+}
+
+// VibeMate 1.6.2 puts this section beside its hidden tip widget. The pause
+// image is part of the Stop button even when the series is running.
+function addFloating() {
+  const root = document.querySelector("lvs-content-ui").shadowRoot;
+  const card = document.createElement("section");
+  card.className = "auto-tip-floating";
+  card.innerHTML =
+    '<header class="auto-tip-floating__header"><div class="auto-tip-floating__copy">' +
+    "<h2>Auto Tip Running</h2><p>Tipping 2 TKS...</p></div>" +
+    '<button type="button" class="auto-tip-floating__stop">' +
+    '<span class="auto-tip-floating__pause" aria-hidden="true"><img alt=""></span>' +
+    "<span>STOP</span></button></header>" +
+    '<div class="auto-tip-floating__body"><div class="auto-tip-floating__track">' +
+    '<span class="auto-tip-floating__fill" style="width:25%"></span></div>' +
+    '<div class="auto-tip-floating__stats"><span><i>Sent:</i><b>24 TKS</b></span>' +
+    "<span><i>Remaining:</i><b>72 TKS</b></span></div></div>";
+  root.querySelector(".tip-widget").after(card);
 }
 
 async function run(page) {
@@ -275,7 +327,10 @@ async function run(page) {
     .first()
     .filter({ hasText: /3\s*[-–]\s*14/ })
     .waitFor();
-  await page.waitForSelector("#toyWarning");
+  await page
+    .locator("#menuChanges")
+    .filter({ hasText: /2\s*[-–]\s*14.*→.*3\s*[-–]\s*14/s })
+    .waitFor();
   await page.evaluate((text) => window.messages([text]), disconnected);
   await page
     .locator("#toyState")
@@ -350,11 +405,11 @@ async function run(page) {
   assert.match(await page.innerText("#toyState"), /Unknown/);
   assert.match(await page.innerText("#toyUnmatched"), /A.*2/);
   assert.doesNotMatch(await rules.first().innerText(), /\bA\b/);
-  assert.match(await rules.nth(2).innerText(), /Variable/);
+  assert.match(await rules.nth(2).innerText(), /Random.*1[-–]4/s);
   await preview(profile.limit, [
     [1, "Low", 1],
     [15, "Medium", 3],
-    [44, "Random", 0],
+    [44, "Random 1-4", 0],
     [99, "Wave", 15],
     [500, "High", 100],
     ...Array.from({ length: 7 }, disabled),
@@ -500,6 +555,10 @@ async function run(page) {
   await load({ ...emptyRoom, language: "ru" });
   await page.evaluate(addHiddenWidget, "sample_room");
   await checkAuto("ru");
+  await page
+    .locator("#roomDevice")
+    .filter({ hasText: /Lush3.*Domi2/s })
+    .waitFor();
   await shot("auto-room");
 
   await load(emptyRoom);
@@ -561,8 +620,27 @@ async function run(page) {
     .evaluate((el) => (el.textContent = "555"));
   await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
   await checkAuto("en", 555);
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await page.locator("#mode").filter({ hasText: "LIVE" }).waitFor();
+  await page.locator("lvs-content-ui .tip-widget__basic").evaluate((el) => {
+    el.innerHTML =
+      '<div class="tip-widget__rule"><div class="tip-widget__rule-main">1</div>' +
+      '<div class="tip-widget__rule-sub"><svg class="special-icon pause"></svg>Pause</div></div>';
+  });
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  await page.waitForSelector("#autoProfile", { state: "hidden" });
+  assert(await page.isDisabled("#arm"));
+  assert.equal(await page.locator("#grid span").count(), 0);
+  await noTips();
 
   // An explicit profile takes precedence over both stored and fresh widget rules.
+  await page.evaluate(addHiddenWidget, "sample_room");
+  await page
+    .locator("lvs-content-ui")
+    .first()
+    .evaluate((el) => el.remove());
+  await checkAuto("en");
   await load({ ...emptyRoom, reload: true, saved: profile });
   await page.evaluate(addHiddenWidget, "sample_room");
   await page.click("#toysTab");
@@ -585,11 +663,18 @@ async function run(page) {
       '<div class="tip-widget__rule"><span class="tip-widget__rule-main">15</span><span class="tip-widget__rule-sub">Gentle · 5s</span></div>' +
       '<div class="tip-widget__rule"><span class="tip-widget__rule-main">15</span><span class="tip-widget__rule-sub"><svg class="special-icon wave"></svg> · 20s</span></div></section>';
   });
-  await page.waitForTimeout(1750);
+  await page.click("#toysTab");
+  await page
+    .locator("#toyState")
+    .filter({ hasText: /Checking toys(?:…|\.\.\.)/ })
+    .waitFor();
+  assert.equal(await rules.count(), 0);
   assert(await page.isDisabled("#arm"));
   assert(await page.isHidden("#autoProfile"));
   await page.locator("lvs-content-ui .tip-widget__room-empty").evaluate((el) => el.remove());
   await page.waitForSelector("#autoProfile");
+  assert.doesNotMatch(await page.innerText("#toyState"), /Checking toys/);
+  await page.click("#singleTab");
   await page.click("#settings");
   assert.equal(await page.inputValue("#list"), "sample_room");
   assert.equal(
@@ -631,7 +716,7 @@ async function run(page) {
     await page.evaluate((button) => (window.button = button), index);
     await page.waitForTimeout(135);
     await page.evaluate(() => (window.button = null));
-    await page.locator("#status").filter({ hasText: result }).waitFor();
+    if (result) await page.locator("#status").filter({ hasText: result }).waitFor();
   }
   async function checkAttempts(commands, spent) {
     const observed = await page.evaluate(() => ({
@@ -692,6 +777,123 @@ async function run(page) {
   assert.deepEqual(await page.locator("#grid span.free").allTextContents(), ["2", "15"]);
   assert.deepEqual(await saved(), profile);
   await checkAttempts([], 31);
+
+  // Random rules must retain their bounds across the widget, profile and cache.
+  const bounds = [
+    [44, "Random 1-4", 0],
+    [88, "Random time 5-20s", 0],
+    [100, "Gentle", 15],
+    ...Array.from({ length: 9 }, disabled),
+  ];
+  await load(emptyRoom);
+  await page.evaluate(addRangeWidget);
+  await page.waitForSelector("#autoProfile");
+  await page.locator("#roomDevice").filter({ hasText: /Lush3/ }).waitFor();
+  await page.click("#toysTab");
+  await preview(15, bounds);
+  const labels = page.locator("#entries .entry input:not([type=number])");
+  assert.equal(await labels.first().inputValue(), bounds[0][1]);
+  assert.equal(await labels.nth(1).inputValue(), bounds[1][1]);
+  await page.click("#back");
+  await noTips();
+  await load({ ...emptyRoom, reload: true });
+  await page.waitForSelector("#autoProfile.cached");
+  await page.click("#toysTab");
+  await rules
+    .nth(1)
+    .filter({ hasText: /Random time 5[-–]20s/ })
+    .waitFor();
+  assert.match(await rules.first().innerText(), /Random\s+1[-–]4/);
+  assert.equal(await rules.first().locator(".price").innerText(), "–");
+  assert.equal(await rules.nth(1).locator(".price").innerText(), "–");
+  assert.doesNotMatch(await page.innerText("#toyState"), /Connected/);
+
+  // The first confirmed replacement after reload is compared to the cached menu.
+  await page.evaluate(addRangeWidget, { updated: true });
+  await rules
+    .nth(2)
+    .filter({ hasText: /110.*Powerful/s })
+    .waitFor();
+  const changes = page.locator("#menuChanges");
+  await changes.filter({ hasText: /100.*→.*110/s }).waitFor();
+  const diff = await changes.innerText();
+  assert.match(diff, /Gentle.*→.*Powerful/s);
+  assert.match(diff, /15\s*s.*→.*40\s*s/s);
+  assert.match(diff, /← X/);
+  assert.equal(await saved(), undefined);
+  await page.evaluate(addFloating);
+  const warning = page.locator("#autoTipWarning");
+  await warning.filter({ hasText: /VibeMate.*24.*72/s }).waitFor();
+  assert.doesNotMatch(await warning.innerText(), /paused/i);
+  await shot("vibe-check");
+  await page.setViewportSize({ width: 320, height: 560 });
+  assert(await page.locator("main").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.setViewportSize({ width: 1050, height: 1100 });
+  await page.click("#dismissMenu");
+  assert(await changes.isHidden());
+  const counters = page.locator("lvs-content-ui .auto-tip-floating__stats b");
+  await counters.evaluateAll(([sent, left]) => {
+    sent.textContent = "95 TKS";
+    left.textContent = "1 TK";
+  });
+  await warning.filter({ hasText: /95.*\b1\b/s }).waitFor();
+  await page.locator("lvs-content-ui .auto-tip-floating").evaluate((el) => el.remove());
+  await warning.waitFor({ state: "hidden" });
+  await noTips();
+
+  // Auto Tip in the current room never blocks practice or single tips.
+  const manualRoom = { saved: profile, texts: [], openToys: false };
+  async function enableLive() {
+    await page.click("#arm");
+    await page.click("#confirmLive");
+    await mode("LIVE");
+  }
+  await load(manualRoom);
+  await page.evaluate(addRangeWidget);
+  await page.evaluate(addFloating);
+  await warning.waitFor();
+  await tap(0, /Test.*no charge/s);
+  await noTips();
+  await enableLive();
+  await tap(0, /Sent \/tip to chat/);
+  await checkAttempts(["/tip 2"], 2);
+  // A competing sender could have caused the exact same balance delta.
+  await page.waitForTimeout(850);
+  await tap(0, /Unconfirmed 2 tokens/);
+  await checkAttempts(["/tip 2"], 2);
+  await page.keyboard.press("Escape");
+  await mode("TEST");
+
+  // A new live sequence is blocked before the first chat command.
+  await load(manualRoom);
+  await page.evaluate(addRangeWidget);
+  await page.evaluate(addFloating);
+  await warning.waitFor();
+  await enableLive();
+  await page.click("#seriesTab");
+  await tap(0);
+  await mode("TEST");
+  assert(await page.isHidden("#run"));
+  await noTips();
+
+  // A different room's card is irrelevant. A matching one arriving between
+  // two steps must disarm TipPad and prevent the second command.
+  await load(manualRoom);
+  await page.evaluate(addRangeWidget, { room: "other_room" });
+  await page.evaluate(addFloating);
+  await page.click("#seriesTab");
+  await enableLive();
+  await tap(0, /Keep me.*3 tokens in/s);
+  assert(await warning.isHidden());
+  await checkAttempts(["/tip 2"], 2);
+  await page.locator("lvs-content-ui").evaluate((el) => el.remove());
+  await page.evaluate(addRangeWidget);
+  await page.evaluate(addFloating);
+  await mode("TEST");
+  await warning.waitFor();
+  assert(await page.isHidden("#run"));
+  await checkAttempts(["/tip 2"], 2);
+  assert.deepEqual(await saved(), profile);
 }
 
 async function test() {

@@ -19,15 +19,15 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 
 [Install Stable](https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js) (default) with [Violentmonkey](https://violentmonkey.github.io/). For early testing, choose [Beta](https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js). Keep one copy enabled. Violentmonkey checks the selected channel when automatic updates are on. For an older installation, open the desired link once and confirm replacement. See [switching channels](docs/en/guide.md#updates).
 
-**TipPad 1.13.0 changes the default for [automatic room profiles](docs/en/guide.md#automatic-room-profiles).** Once you enable **LIVE**, tips up to and including **15 tokens** can go through without a second confirmation. This also applies to cached automatic profiles. To confirm every tip, open **Panel settings** → **Auto profiles**, set **Send without confirmation up to** to **0** and select **Apply**. Manually saved profiles keep their own thresholds.
+**[Automatic room profiles](docs/en/guide.md#automatic-room-profiles) default to 15 tokens.** In **LIVE**, tips up to and including this threshold can go through without further confirmation. This also applies to cached automatic profiles. To confirm every tip, open **Panel settings** → **Auto profiles**, set **Send without confirmation up to** to **0** and select **Apply**. Manually saved profiles keep their own thresholds.
 
 Open a room with VibeMate. You can leave the widget closed. When the room's menu loads, look for **Auto profile · VibeMate** above the buttons. Check the assignments in **Profiles** and try them in **TEST**. Setup leaves live sending off.
 
-TipPad keeps the 64 most recent VibeMate menus locally. If you see **Saved menu**, verify the amounts against the room. Manually saved and imported profiles take priority, as do profiles with saved sequences. If automatic assignments change, TipPad returns to **TEST**.
+**TipPad 1.14.0** shows device names, connection checks and disconnects reported by VibeMate. **Unknown** and **Saved menu** do not confirm a connection. TipPad keeps the last 64 menus locally and compares **previous → current** on changes and return visits. Automatic assignment changes turn off **LIVE**. Manual profiles keep their assignments.
 
 If no menu is available, open **Profiles**, select **demo_room**, choose **Copy profile**, check the room name, edit the amounts and select **Save**. The example template cannot send tips. You can also [create a profile from the room menu](docs/en/guide.md#toys).
 
-**TipPad sends tips only through public room chat.** It enters the [Chaturbate command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is the number of tokens, and clicks the site's chat send button once. It never falls back to the tip form or retries a command. If the result is unclear, check your balance before doing anything else.
+**TipPad sends tips only through public room chat.** It enters the [Chaturbate command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is the number of tokens, and clicks the site's chat send button once. It never falls back to the tip form or retries a command. If the result is unclear, check your balance. For 60 seconds, repeating the same amount in that room requires [controller confirmation](docs/en/guide.md#confirm-or-cancel), even below the threshold. This includes starting a sequence with a matching step.
 
 1. Stay in **TEST** to practice without spending. Open public chat, leave the message box empty and select **Check chat**. This check types and sends nothing.
 2. To spend tokens, select **Enable live tips** or use the [one-handed controller gesture](docs/en/guide.md#enable-live-tips-with-one-hand). Check the recipient, confirmation threshold and session limit. Select **Enable** and look for **LIVE**, or select **Cancel** to stay in **TEST**.
@@ -39,13 +39,15 @@ In **TEST**, press the shoulder button and click the stick on the same side. Hol
 
 ## Toys
 
-Open [**Toys**](docs/en/guide.md#toys) to compare token costs per minute, even without a room profile. TipPad can also read recognizable public chat notices and broadcaster messages locally or use a menu you paste. These options work without VibeMate.
+Open [**Toys**](docs/en/guide.md#toys) to compare token costs per minute, even without a room profile. Look for ranges such as levels 1-4 for **Random** and 5-20 seconds for **Random time**. Neither has a fixed countdown or per-minute cost. TipPad can also read recognizable public chat notices and broadcaster messages locally or use a menu you paste. These options work without VibeMate.
 
 Select **Preview profile** to review up to 12 single-tip amounts. Saving replaces all 12 assignments and keeps the room's threshold and sequences. This makes the profile manual. A new manual profile created here requires confirmation for every action and starts with no sequences. The menu and countdown cannot confirm a payment or a device response.
 
 ## Session controls
 
-Open **Session** to [set a token limit across all rooms](docs/en/guide.md#session-limit). The default session limit is **0** (unlimited). TipPad still adds up the amounts of all attempted tips until you confirm **New session**. Check your account for actual charges.
+Open **Session** to [set a token limit across all rooms](docs/en/guide.md#session-limit). The default session limit is **0** (unlimited). TipPad still adds up the amounts of all tips attempted through TipPad until you confirm **New session**. Check your account for actual charges.
+
+When VibeMate's **Auto Tip** is visible for this room, TipPad warns you and shows sent and remaining amounts when the counter is readable. These amounts stay outside TipPad's session total. TipPad stops or blocks live sequences while the warning is active. Single tips and **TEST** remain available.
 
 In **Session**, choose the vibration strength and events. Vibration is off by default. Open **Controllers** to check which controller TipPad selected, see button presses and test vibration.
 

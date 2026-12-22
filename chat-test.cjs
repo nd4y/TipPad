@@ -238,8 +238,52 @@ async function run(page) {
     const attempted = !interruptions.includes(kind);
     assert.deepEqual(result.sent, attempted ? [["/tip 2", 2]] : [], kind);
     assert.equal(result.spent, attempted ? 2 : 0, kind);
+    assert.equal(
+      await page.evaluate(() => GM_getValue("attempts.v1", []).length),
+      attempted ? 1 : 0,
+      kind,
+    );
     if (kind !== "replace" && kind !== "switch") assert.equal(result.value, "", kind);
   }
+  // A failed click can have been charged. The same small amount requires the
+  // normal controller gesture even after turning live tips back on.
+  await page.evaluate(() => document.activeElement.blur());
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await mode("LIVE");
+  await tap();
+  await page
+    .locator("#status")
+    .filter({ hasText: /Unconfirmed 2 tokens.*Tap/ })
+    .waitFor();
+  assert.deepEqual((await state()).sent, [["/tip 2", 2]]);
+  await keys(4);
+  await page.waitForTimeout(120);
+  await keys();
+  await page.waitForTimeout(160);
+  await keys(4);
+  await mode("TEST");
+  await keys();
+  assert.deepEqual((await state()).sent, [
+    ["/tip 2", 2],
+    ["/tip 2", 4],
+  ]);
+  // A matching delayed balance change allows a normal repeat without approval.
+  await load("textarea");
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await mode("LIVE");
+  await tap();
+  await page.waitForFunction(() => window.clicked.length === 1);
+  await page.evaluate(
+    () =>
+      (document.querySelector('[data-testid="header-token-balance"]').textContent = "498 tokens"),
+  );
+  await page.waitForFunction(() => GM_getValue("attempts.v1").length === 0);
+  await page.waitForTimeout(950);
+  await tap();
+  await page.waitForFunction(() => window.clicked.length === 2);
+  assert.equal((await state()).spent, 4);
   await load("textarea");
   await page.evaluate(async () => {
     const player = document.body.appendChild(document.createElement("video"));
