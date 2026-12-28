@@ -28,18 +28,34 @@ Select **Pulse** or use one of the combinations below. Squeeze the trigger fully
 | ---------------------------- | ---------------- | --------------------- |
 | Enter or exit on Xbox        | LT + LS          | RT + RS               |
 | Enter or exit on PlayStation | L2 + L3          | R2 + R3               |
-| Previous / next reaction     | ← / →            | X / B or □ / ○        |
+| Previous / next reaction     | Tap ← / →        | Tap X / B or □ / ○    |
+| Toggle batch before starting | Hold → for 0.8 s | Hold B or ○ for 0.8 s |
 | Change tip count             | Tap ↑            | Tap Y or △            |
 | Toggle ∞ before starting     | Hold ↑ for 0.8 s | Hold Y or △ for 0.8 s |
 | Start                        | ↓                | A or ×                |
 | Pause or resume              | LB or L1         | RB or R1              |
 | Stop and return to **TEST**  | Click LS or L3   | Click RS or R3        |
 
-**Tilt either stick up to shorten the gap or down to lengthen it.** You can adjust it before starting and during the run. A slight tilt changes the gap slowly in 0.1-second steps. Tilt farther for faster changes. The [range](#set-the-rhythm) expands automatically. Release the stick to keep the value. TipPad ignores small movements near the center to prevent drift.
+**Tilt either stick up to shorten the gap or down to lengthen it.** For timed pulses, you can adjust it before starting and during the run. [Quick batch](#quick-batch) has no gap setting. A slight tilt changes the gap slowly in 0.1-second steps. Tilt farther for faster changes. The [range](#set-the-rhythm) expands automatically. Release the stick to keep the value. TipPad ignores small movements near the center to prevent drift.
 
-**For a fixed count, check the full cost before starting.** Tap the count button to cycle through 5 → 10 → 20 → 50 → 100 → 2 → 5. The confirmation threshold and session limit apply to the entire run. If prompted, [tap and then hold the same shoulder button](#confirm-or-cancel). Release it after confirmation.
+**For timed pulses with a fixed count, check the full cost before starting.** Tap the count button to cycle through 5 → 10 → 20 → 50 → 100 → 2 → 5. The confirmation threshold and session limit apply to the entire run. If prompted, [tap and then hold the same shoulder button](#confirm-or-cancel). Release it after confirmation.
 
 With a fixed count, pressing any D-pad or face button during playback stops the run and returns TipPad to **TEST**. In **∞**, the [reaction buttons](#switch-reactions-during-a-run) stay active. Stopping cannot reverse a payment already attempted. As with mouse control, a menu change, a reported disconnect or a visible VibeMate **Auto Tip** run stops live pulses.
+
+## Quick batch
+
+In **Pulse**, pick a reaction with a fixed duration. **Quick batch** sends separate tips of the same amount without waiting for the reaction to finish. For example, 30 separate `/tip 2` commands cost **60 tokens**. Practice in **TEST** without spending tokens.
+
+![Quick batch with the selected reaction, tip count and total cost](../images/batch-en.png)
+
+- **With a mouse**, click **Quick batch** and enter a number from 2 to 100 in the batch's own **Tips** field. The default is **30**.
+- **On a controller**, hold →, B or ○ for **0.8 seconds** and release to turn the mode on or off without starting. A short tap still changes the reaction. Tap ↑, Y or △ to cycle through 2, 5, 10, 20, 30, 50 and 100 tips. Holding it for 0.8 seconds and releasing switches to **∞** and turns off the batch.
+
+Check the recipient, amount per tip and total. Click **Start** or tap ↓, A or ×. **LIVE always requires confirmation of the entire batch**, even if the total is below the room threshold. Click **Send** or use the [one-handed confirmation gesture](#confirm-or-cancel).
+
+Click **Pause** or **Resume**, or tap LB/RB or L1/R1. Click **Stop** or press either stick to stop.
+
+There is no interval to set. In **LIVE**, TipPad sends the next tip only after the balance drops by exactly the previous tip amount. An error stops the batch without a retry. The site may limit the rate. TipPad cannot guarantee that the room queues every reaction or that the device responds.
 
 ## Pulse without a tip count
 
@@ -55,7 +71,7 @@ Before each live tip, TipPad checks that both the balance and any remaining sess
 
 ### Switch reactions during a run
 
-**Only ∞ supports switching during playback.** In TipPad 1.18.0 you can switch even while paused. Choose the previous or next reaction with ←/→, X/B on Xbox, □/○ on PlayStation or the two on-screen reaction buttons. TipPad lists fixed-duration reactions from lowest to highest price. The list does not wrap around. A higher price does not guarantee a stronger effect.
+**Only ∞ supports switching during playback, even while paused.** Choose the previous or next reaction with ←/→, X/B on Xbox, □/○ on PlayStation or the two on-screen reaction buttons. TipPad lists fixed-duration reactions from lowest to highest price. The list does not wrap around. A higher price does not guarantee a stronger effect.
 
 ![Selecting Medium during an infinite Pulse run](../images/switch-en.png)
 
@@ -72,6 +88,8 @@ Select **Mouse** in the full panel or **Mini**. This tab works without a control
 ![Mouse panel in Mini with a selected reaction, gap and total cost](../images/mouse-en.png)
 
 Check the buttons against the room's [toy menu](#toys) or saved profile. Try **Single tip** in **TEST** by clicking a reaction. For real tips, check the [room profile](#choose-a-room-profile), then [enable live tips](#check-chat-and-enable-live-tips). In **LIVE**, clicking a reaction in **Single tip** can spend tokens immediately.
+
+For consecutive tips without a timed gap, see [Quick batch](#quick-batch).
 
 ### Set the rhythm
 
@@ -166,7 +184,7 @@ TipPad reads the VibeMate 1.6.2 widget's page elements, including hidden element
 
 ### Set the automatic profile threshold
 
-**The default threshold is 15 tokens**, including for automatic profiles restored from the cache. Once **LIVE** is on, amounts up to and including the threshold can be sent without further confirmation. The [repeat confirmation rule](#confirm-or-cancel) still applies.
+**The default threshold is 15 tokens**, including for automatic profiles restored from the cache. Once **LIVE** is on, single tips up to and including the threshold can be sent without further confirmation. Starting **Quick batch** or **∞** always requires confirmation. The [repeat confirmation rule](#confirm-or-cancel) still applies.
 
 1. Open **Panel settings** using the sliders in the header. Find **Auto profiles**.
 2. In **Send without confirmation up to**, enter a whole number from 0 to 999999. Use **0** to confirm each single tip, each run and each new price in **∞**.
@@ -250,7 +268,7 @@ Start in **TEST** with all buttons released. If the panel is collapsed to **+**,
 2. When the dialog opens, **release both buttons**. Check the room name, confirmation threshold and session limit. Wait until the prompt names the button to hold.
 3. Hold **only the same shoulder button** for **1 second**. For example, after **RB + RS**, release both and then hold **RB** alone. Release it and check for **LIVE**.
 
-Complete the gesture within 10 seconds of the dialog opening. Another button, an early release during the final hold or a timeout cancels the request. If you cannot read the dialog, let it expire and exit fullscreen. Enabling live tips alone sends nothing. Use the separate [tip confirmation gesture](#confirm-or-cancel) if a tip or a fixed-length run costs more than your threshold. Starting **∞** with the controller in **LIVE** always requires this gesture.
+Complete the gesture within 10 seconds of the dialog opening. Another button, an early release during the final hold or a timeout cancels the request. If you cannot read the dialog, let it expire and exit fullscreen. Enabling live tips alone sends nothing. Use the separate [tip confirmation gesture](#confirm-or-cancel) if a tip or a fixed-length run costs more than your threshold. Starting **Quick batch** or **∞** with the controller in **LIVE** always requires this gesture.
 
 ## Session limit
 

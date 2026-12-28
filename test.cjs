@@ -325,6 +325,38 @@ function sim(limit = 15, plans = null, layout = core.chooseLayout("auto", xboxId
     },
   };
 }
+// A batch always requires explicit consent in live mode, even when the
+// room threshold covers the total. Selection alone is enough for practice.
+for (const [start, bumper] of [
+  [13, 4],
+  [0, 5],
+]) {
+  for (const n of [2, 30, 100]) {
+    for (const live of [false, true]) {
+      const batch = {
+        live,
+        batch: true,
+        rule: oneStep,
+        amount: 2 * n,
+        steps: Array(n).fill(oneStep),
+      };
+      const { tick, tips, messages } = sim(9999, [batch]);
+      tick(120, start);
+      tick(300);
+      assert.deepEqual(tips, live ? [] : [batch.amount]);
+      if (!live) continue;
+      assert(messages.at(-1).includes(n + " × 2 = " + batch.amount));
+      tick(100, bumper);
+      tick(120);
+      tick(900, bumper);
+      assert.deepEqual(tips, []);
+      tick(500, bumper);
+      tick(300);
+      assert.deepEqual(tips, [batch.amount]);
+    }
+  }
+}
+console.log("Batch totals and both one-handed confirmations passed");
 let count = 0;
 for (const layout of [
   core.chooseLayout("auto", xboxId),
