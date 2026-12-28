@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.17.0
+// @version      1.18.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Mouse and gamepad tips, adjustable pulses and sequences. Starts in test mode.
@@ -140,18 +140,18 @@
     tip.infinite
       ? continuousCost(tip.amount) +
         (tip.live
-          ? tip.remaining === null
-            ? t(" · No spending limit", " · Без лимита расходов")
-            : t(" · Remaining ", " · Осталось ") + tokenCount(tip.remaining)
+          ? (tip.remaining === null
+              ? t(" · No spending limit", " · Без лимита расходов")
+              : t(" · Remaining ", " · Осталось ") + tokenCount(tip.remaining)) +
+            (tip.quick
+              ? t(" · Switch freely up to ", " · Смена без подтверждения до ") +
+                tokenCount(tip.quick)
+              : "")
           : "")
       : (tip.steps ? t("Sequence ×", "Серия ×") + tip.steps.length + " · " : "") +
         tokenCount(tip.amount);
-  // An open-ended pulse reuses one step. Never enqueue future clicks.
-  function* sequenceSteps(tip) {
-    if (tip.infinite) {
-      for (;;) yield tip.steps[0];
-    } else yield* tip.steps;
-  }
+  // An open-ended pulse resolves each step on demand. No future clicks are queued.
+  const nextStep = (tip, done, selection) => (tip.infinite ? selection : tip.steps[done]);
   const durationText = (s) =>
     s < 60
       ? s + t(" s", " с")
@@ -1353,7 +1353,7 @@
       "compositionstart",
     ];
     // Inside a closed shadow root, window sees the host, never the control.
-    // Only the two rhythm controls may change during chat preparation.
+    // Only pulse controls may change during chat preparation.
     const pendingEvents = new Set();
     const allowTuning = (event) => {
       if (tuning?.includes(event.target)) pendingEvents.delete(event);
@@ -2060,6 +2060,13 @@
         #flow{margin-top:8px;max-height:88px;overflow:auto;color:#d6d2e6;font-size:13px}
         #store{background:#633aa5;border-color:#946ad7}
         #halt{color:#ffe6dc;background:#782c20;border-color:#e58461}
+        #switcher{margin:8px 0 0}
+        #switchCurrent{margin:0 0 7px;font-size:13px;font-weight:650;color:#a1efdb}
+        #switcher .row button{padding:7px 4px;background:#282638;border-color:#514b69;
+          font-size:13px;overflow-wrap:anywhere;line-height:1.4}
+        #switcher .row button:enabled:hover{border-color:#a58fd5;background:#3c3352}
+        #switcher #switchConfirm{background:#713d2d;border-color:#d9977b;color:#ffe0cd}
+        #switchHint{margin:6px 0 0;font-size:12px;color:#d9d4e9}
         #progress{width:100%;height:8px;accent-color:#ae85ff}
         .running #panel>:not(#status,#run,#layouts,#budget,#mousePane){display:none}
         .compact #seriesHelp,.compact #patterns,.compact #singleHelp{display:none}
@@ -2231,6 +2238,15 @@
             </div>
           </section>
           <div id="run" hidden>
+            <section id="switcher" hidden>
+              <p id="switchCurrent" aria-live="polite"></p>
+              <div class="row">
+                <button id="switchPrev"></button>
+                <button id="switchNext"></button>
+                <button id="switchConfirm" hidden></button>
+              </div>
+              <p id="switchHint"></p>
+            </section>
             <progress id="progress" aria-label="${t("Steps completed", "Выполнено шагов")}" max="1" value="0"></progress>
             <p id="remaining"></p>
             <div class="actions"><button id="freeze">${t("Pause", "Пауза")}</button><button id="halt">${t("Stop", "Стоп")}</button></div>
@@ -2384,7 +2400,7 @@
       return records;
     }
     const recent = (r) => Date.now() - r[2] < 60000;
-    function repeatWarning(tip) {
+    function repeatWarning(tip, currentAttempt) {
       if (!live || (prefsControl.limit && spent + tip.amount > prefsControl.limit)) return "";
       const match = attempts()
         .reverse()
@@ -2392,6 +2408,7 @@
           (r) =>
             r[0] === name &&
             recent(r) &&
+            !(currentAttempt && r[1] === currentAttempt[1] && r[2] === currentAttempt[2]) &&
             (tip.steps ? tip.steps.some((step) => step.amount === r[1]) : tip.amount === r[1]),
         );
       if (!match) return "";
@@ -2515,6 +2532,7 @@
       selected,
       mouseMenu,
       gapRatio = 0.2,
+      carriedTicks = 0,
       active = null,
       editingSlot = 0,
       stoppedRun = false;
@@ -2683,8 +2701,8 @@
         t("Press ", "") +
         layout.banks[1] +
         t(
-          " to pause or resume. Any other button or Esc stops the sequence.",
-          " - пауза и продолжение. Любая другая кнопка или Esc - стоп.",
+          " to pause or resume. Click either stick or press Esc to stop.",
+          " - пауза и продолжение. Нажмите стик или Esc для остановки.",
         );
       labelGrid();
       labelEditor();
@@ -3082,7 +3100,8 @@
       if (!shown) return;
       const { amount, seconds } = selected;
       const fine = Math.min(60, seconds);
-      const extended = Math.min(300, seconds * 5);
+      // A long gap carried from a longer reaction must fit the slider.
+      const extended = Math.max(Math.min(300, seconds * 5), carriedTicks / 10);
       gap.max = (wide.checked ? extended : fine) * 10;
       gap.value = Math.max(1, Math.round(seconds * gapRatio * 10));
       const rest = gap.valueAsNumber / 10;
@@ -3118,14 +3137,14 @@
       $("startPulse").disabled = !valid;
       if (active?.tip.pulse && active.sentAt !== undefined && !active.sending) {
         const previous = active.interval;
-        active.interval = pulseInterval();
+        active.interval = pulseInterval(active.lastSeconds);
         // Keep a signed remainder while tuning a paused run. Restoring
         // the old gap must restore its deadline. Resume applies the floor.
         if (active.paused) active.left += active.interval - previous;
         else active.due += active.interval - previous;
       }
     }
-    const pulseInterval = () => selected.seconds * 1000 + gap.valueAsNumber * 100;
+    const pulseInterval = (seconds = selected.seconds) => seconds * 1000 + gap.valueAsNumber * 100;
     gap.oninput = (e) => {
       if (!e.isTrusted || !selected) return;
       gapRatio = gap.valueAsNumber / (10 * selected.seconds);
@@ -3181,6 +3200,10 @@
         label: rule.label,
         infinite,
         live,
+        quick:
+          infinite && rules.some((r) => r.seconds && r !== rule && r.amount <= profile?.limit)
+            ? profile.limit
+            : 0,
         remaining: prefsControl.limit ? Math.max(0, prefsControl.limit - spent) : null,
         amount: rule.amount * n,
         steps: Array.from({ length: n }, () => ({ amount: rule.amount })),
@@ -3191,13 +3214,20 @@
       };
     }
     function selectEffect(rule) {
+      if (active?.tip.infinite) {
+        const ticks = gap.valueAsNumber;
+        carriedTicks = ticks;
+        gapRatio = ticks / (10 * rule.seconds);
+        if (ticks > Math.min(60, rule.seconds) * 10) wide.checked = true;
+      } else carriedTicks = 0;
       selected = rule;
       for (const b of $("mouseGrid").children) {
         const picked = Number(b.dataset.amount) === rule.amount;
         b.setAttribute("aria-pressed", String(picked));
-        if (picked && padPulse && !main.hidden) b.scrollIntoView({ block: "nearest" });
+        if (picked && padPulse && !active && !main.hidden) b.scrollIntoView({ block: "nearest" });
       }
       updatePulse();
+      if (active) return;
       if (padPulse) showPulse();
       else if (mouse && infinite) mouseStatus();
     }
@@ -3227,7 +3257,7 @@
       if (!selected || pressedButtons(pad.buttons).length) return stick.reset();
       const ticks = stick.step(now, pad.axes, selected.seconds);
       if (!ticks) return;
-      const limit = Math.min(300, selected.seconds * 5) * 10;
+      const limit = Math.max(Math.min(300, selected.seconds * 5) * 10, carriedTicks);
       const value = Math.min(limit, Math.max(1, gap.valueAsNumber + ticks));
       if (value === gap.valueAsNumber) return;
       if (value > Number(gap.max)) wide.checked = true;
@@ -3245,7 +3275,10 @@
       $("onceTab").setAttribute("aria-pressed", String(!pulse));
       $("pulseTab").setAttribute("aria-pressed", String(pulse));
       const timed = rules.filter((r) => r.seconds > 0);
-      if (!timed.includes(selected)) selected = timed[0];
+      if (!timed.includes(selected)) {
+        selected = timed[0];
+        carriedTicks = 0;
+      }
       const grid = $("mouseGrid");
       grid.replaceChildren();
       for (const rule of rules) {
@@ -4844,6 +4877,8 @@
       }
     }
     click("arm", toggleLive);
+    const receiptStatus = (run) =>
+      (run.paused ? t("Paused · ", "Пауза · ") : "") + t("Checking balance", "Проверяем баланс");
     function pauseSeries() {
       const run = active;
       if (!run) return;
@@ -4857,11 +4892,7 @@
         run.left = run.due - now;
       }
       $("freeze").textContent = run.paused ? t("Resume", "Продолжить") : t("Pause", "Пауза");
-      if (run.awaiting)
-        status(
-          (run.paused ? t("Paused · ", "Пауза · ") : "") +
-            t("Checking balance", "Проверяем баланс"),
-        );
+      if (run.awaiting && !run.change) status(receiptStatus(run));
     }
     click("freeze", pauseSeries);
     const halt = () => {
@@ -4872,13 +4903,118 @@
     });
     click("halt", halt);
 
+    const switchButtons = [$("switchPrev"), $("switchNext"), $("switchConfirm")];
+    const direction = (id) => (id === 14 || id === 2 ? -1 : id === 15 || id === 1 ? 1 : 0);
+    function drawSwitcher(run) {
+      const choices = run.choices;
+      $("switcher").hidden = choices.length < 2;
+      if (choices.length < 2) return;
+      const pending = run.change;
+      const index = choices.indexOf(selected);
+      $("switchCurrent").textContent =
+        (pending ? t("Current · ", "Сейчас · ") : t("Next · ", "Далее · ")) +
+        selected.label +
+        " · " +
+        tokenCount(selected.amount) +
+        " · " +
+        secondsText(selected.seconds);
+      for (const [i, id] of [
+        [-1, "switchPrev"],
+        [1, "switchNext"],
+      ]) {
+        const rule = choices[index + i];
+        const button = $(id);
+        button.hidden = !!pending;
+        button.disabled = !rule;
+        const key = i < 0 ? "←" : "→";
+        const prefix = key + (padPulse ? " / " + layout.buttons[i < 0 ? 2 : 1] : "");
+        button.textContent = prefix + (rule ? " · " + rule.label + " " + rule.amount : "");
+      }
+      $("switchConfirm").hidden = !pending;
+      if (pending) {
+        $("switchConfirm").textContent =
+          t("Confirm ", "Подтвердить ") +
+          pending.rule.label +
+          " · " +
+          tokenCount(pending.rule.amount) +
+          t(" per tip", " за шаг");
+        $("switchConfirm").disabled = true;
+      }
+      $("switchHint").textContent = pending
+        ? t("Confirm to start the next step", "Следующий шаг ждёт подтверждения")
+        : t("Switch for the next tip · same gap", "Смена со следующего шага · пауза сохраняется");
+    }
+    function changeEffect(run, delta, button = null) {
+      if (!run?.tip.infinite || active !== run || run.change || run.tip.menu !== menuId) return;
+      const rule = run.choices[run.choices.indexOf(selected) + delta];
+      if (!rule) return;
+      if (run.real) {
+        checkBudget(rule.amount);
+        const warning = repeatWarning(rule, run.awaiting ? run.record : undefined);
+        if (warning || (rule.amount > run.tip.quick && !run.approved.has(rule.amount))) {
+          run.change = { rule, button, warning, since: performance.now() };
+          signal("request");
+          drawSwitcher(run);
+          return;
+        }
+      }
+      selectEffect(rule);
+      drawSwitcher(run);
+    }
+    function confirmChange(run) {
+      const change = run?.change;
+      if (!change || active !== run || run.tip.menu !== menuId) return;
+      const elapsed = performance.now() - change.since;
+      if (elapsed < 400 || elapsed >= 7000) return;
+      checkBudget(change.rule.amount);
+      run.approved.add(change.rule.amount);
+      run.change = null;
+      selectEffect(change.rule);
+      drawSwitcher(run);
+      signal("confirm");
+    }
+    for (const [index, control] of switchButtons.entries()) {
+      control.onclick = (event) => {
+        const run = active;
+        if (
+          !event.isTrusted ||
+          event.detail > 1 ||
+          !run?.tip.infinite ||
+          run.held !== null ||
+          !usable() ||
+          !visible(control) ||
+          control.disabled
+        )
+          return;
+        try {
+          if (index === 2) confirmChange(run);
+          else changeEffect(run, index === 0 ? -1 : 1);
+        } catch (e) {
+          stop(e.message);
+        }
+      };
+      control.onkeydown = (e) => {
+        if (e.repeat) e.preventDefault();
+      };
+    }
     function scanRun(run, pad) {
       const down = [];
       pad.buttons.forEach((b, i) => {
         if (b.pressed || b.value > 0.12) down.push(i);
       });
       if (!down.length) {
+        const held = run.held;
         run.held = null;
+        if (run.tip.infinite && direction(held)) {
+          const duration = performance.now() - run.heldSince;
+          try {
+            if (run.change) {
+              if (held === run.change.button && duration >= 1000) confirmChange(run);
+            } else if (duration >= 25) changeEffect(run, direction(held), held);
+          } catch (e) {
+            stop(e.message);
+          }
+        }
         return;
       }
       if (down.length === 1 && down[0] === run.held) {
@@ -4894,11 +5030,24 @@
         pauseSeries();
         return;
       }
+      if (
+        run.tip.infinite &&
+        run.held === null &&
+        down.length === 1 &&
+        direction(down[0]) &&
+        (!run.change || run.change.button === down[0])
+      ) {
+        run.held = down[0];
+        run.heldSince = performance.now();
+        return;
+      }
       stop(t("Stopped with the controller", "Остановлено с геймпада"));
     }
     async function play(tip, held) {
       const run = {
         tip,
+        choices: tip.infinite ? rules.filter((r) => r.seconds) : [],
+        approved: new Set([tip.amount]),
         held,
         done: 0,
         spent: 0,
@@ -4916,6 +5065,7 @@
       busy = true;
       main.classList.add("running");
       $("run").hidden = false;
+      drawSwitcher(run);
       $("progress").hidden = !!tip.infinite;
       $("progress").max = tip.steps.length;
       $("progress").value = 0;
@@ -4923,6 +5073,10 @@
       $("freeze").disabled = false;
       const guard = () => {
         if (disposed || active !== run || epoch !== run.epoch) throw Error(t("Cancel", "Отмена"));
+        if (tip.infinite && (tip.menu !== menuId || !run.choices.includes(selected)))
+          throw Error(t("Menu changed · check the amounts", "Меню изменилось · проверьте суммы"));
+        if (run.change && performance.now() - run.change.since >= 7000)
+          throw Error(t("Switch confirmation timed out", "Время подтверждения смены истекло"));
         if (run.real) {
           checkAutoTip();
           checkBudget();
@@ -4945,10 +5099,34 @@
         if (active !== run) throw Error(t("Cancel", "Отмена"));
       };
       const showRun = (text) => {
+        const change = run.change;
+        if (change) {
+          const age = performance.now() - change.since;
+          $("switchConfirm").disabled = age < 400;
+          const holding =
+            change.button !== null &&
+            change.button === run.held &&
+            performance.now() - run.heldSince >= 1000;
+          text =
+            change.warning +
+            continuousCost(change.rule.amount) +
+            " · " +
+            (change.button === null
+              ? t("Confirm", "Подтвердите")
+              : holding
+                ? t("Release to confirm", "Отпустите для подтверждения")
+                : t("Hold ", "Держите ") + layout.buttons[change.button] + t(" for 1 s", " 1 с")) +
+            " · " +
+            Math.ceil((7000 - age) / 1000) +
+            t(" s", " с");
+        }
+        const label =
+          change?.rule.label ??
+          (tip.infinite ? (run.awaiting ? run.lastLabel : selected.label) : tip.label);
         status(
           (run.real ? "" : t("Test · ", "Тест · ")) +
-            (tip.infinite ? "∞ · " : "") +
-            tip.label +
+            (tip.infinite && !change ? "∞ · " : "") +
+            label +
             " · " +
             text +
             (padPulse ? " · " + gapText() : ""),
@@ -4971,28 +5149,30 @@
           throw Error(
             t("Insufficient tokens for the full sequence", "Недостаточно токенов на всю серию"),
           );
-        for (const step of sequenceSteps(tip)) {
-          // Check again as soon as the previous debit is confirmed, even
-          // when paused. accountAttempt also checks immediately before send.
-          if (tip.infinite && run.real) {
-            if (prefsControl.limit && prefsControl.limit - spent < step.amount)
-              return stop(
-                t("Session limit · remaining ", "Лимит сеанса · осталось ") +
-                  tokenCount(prefsControl.limit - spent),
-              );
-            if (expected < step.amount)
-              return stop(
-                t("Insufficient balance for the next tip", "Не хватает баланса на следующий шаг"),
-              );
-          }
+        while (tip.infinite || run.done < tip.steps.length) {
           // No queued timeouts. A paused, stalled or cancelled run cannot catch up.
+          let step;
           for (;;) {
             guard();
+            step = nextStep(tip, run.done, selected);
+            if (tip.infinite && run.real) {
+              if (step.amount > tip.quick && !run.approved.has(step.amount))
+                throw Error(t("Unconfirmed price", "Цена не подтверждена"));
+              if (prefsControl.limit && prefsControl.limit - spent < step.amount)
+                return stop(
+                  t("Session limit · remaining ", "Лимит сеанса · осталось ") +
+                    tokenCount(prefsControl.limit - spent),
+                );
+              if (expected < step.amount)
+                return stop(
+                  t("Insufficient balance for the next tip", "Не хватает баланса на следующий шаг"),
+                );
+            }
             const now = performance.now();
             // Prepare just before the target click. A slow balance update
             // delays the step, never shortens the following cycle.
             const until = run.due - now - (tip.pulse && run.real ? prepareMs : 0);
-            if (!run.paused && run.held === null && until <= 0) break;
+            if (!run.paused && !run.change && run.held === null && until <= 0) break;
             if (run.paused) showRun(t("Pause", "Пауза"));
             else if (run.held !== null) showRun(t("Release the button", "Отпустите кнопку"));
             else
@@ -5004,6 +5184,8 @@
               );
             await pause(tip.pulse && until > 0 ? Math.min(60, Math.ceil(until)) : 60);
           }
+          // Once chat preparation begins, this local step owns the debit,
+          // receipt and duration. New selections only affect the next step.
           if (!usable())
             throw Error(t("An input field or dialog is active", "Активно поле ввода или диалог"));
           const checkStep = () => {
@@ -5024,19 +5206,26 @@
                 run.record = accountAttempt(step.amount);
                 run.awaiting = true;
               },
-              tip.pulse ? [gap, wide, $("wideLabel"), $("wideText")] : null,
+              tip.pulse
+                ? [gap, wide, $("wideLabel"), $("wideText"), ...(tip.infinite ? switchButtons : [])]
+                : null,
             );
             guard();
           } else run.sentAt = performance.now();
           estimate(step.amount, run.real);
-          run.interval = tip.pulse ? pulseInterval() : step.wait * 1000;
+          if (tip.pulse) {
+            const sent = tip.infinite ? step : tip.rule;
+            run.lastSeconds = sent.seconds;
+            run.lastLabel = sent.label;
+          }
+          run.interval = tip.pulse ? pulseInterval(run.lastSeconds) : step.wait * 1000;
           run.due = run.sentAt + run.interval;
           run.sending = false;
           $("freeze").disabled = false;
           if (run.real) {
-            showRun(t("Checking balance", "Проверяем баланс"));
             for (;;) {
               guard();
+              showRun(receiptStatus(run));
               const current = balance();
               if (current !== expected && current !== expected - step.amount)
                 throw Error(t("Unexpected balance change", "Неожиданное изменение баланса"));

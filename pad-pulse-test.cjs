@@ -60,9 +60,15 @@ async function run(page) {
       : route.abort(),
   );
   const wait = (ms) => page.waitForTimeout(ms);
-  const load = async (right, limit) => {
+  const load = async (right, limit, threshold = 15) => {
     await page.goto(url);
     await page.evaluate(fixture, right);
+    if (threshold !== 15)
+      await page.evaluate((threshold) => {
+        const rooms = GM_getValue("roomProfiles.v1");
+        rooms[0][1].limit = threshold;
+        GM_setValue("roomProfiles.v1", rooms);
+      }, threshold);
     if (limit !== undefined)
       await page.evaluate((limit) => {
         window.GM_setValue("controls.v1", {
@@ -294,6 +300,28 @@ async function run(page) {
   await press([4]);
   assert.equal(await page.innerText("#freeze"), "Resume");
   assert.match(await page.innerText("#remaining"), /∞/);
+  // Change the next effect without resuming. Keep the stick's absolute
+  // 0.1 s gap, skip Random, and stop at either end of the price list.
+  const checkChoice = async (label, amount, ticks) => {
+    const text = await page.innerText("#switchCurrent");
+    assert(text.includes(label), text);
+    assert.match(text, new RegExp("\\b" + amount + "\\b"));
+    assert.equal(await gap(), ticks);
+  };
+  await checkChoice("Low", 2, 1);
+  await press([14]);
+  await checkChoice("Low", 2, 1);
+  await buttons(15);
+  await wait(160);
+  await checkChoice("Low", 2, 1);
+  await buttons();
+  await wait(260);
+  await checkChoice("Medium", 15, 1);
+  await press([15]);
+  await checkChoice("Medium", 15, 1);
+  await press([14]);
+  await checkChoice("Low", 2, 1);
+  assert.equal(await page.innerText("#freeze"), "Resume");
   await press([4]);
   assert.equal(await page.innerText("#freeze"), "Pause");
   await press([10]);
@@ -334,6 +362,80 @@ async function run(page) {
   );
   assert.equal(await page.evaluate(() => window.GM_getValue("sessionSpend.v1")), 4);
   console.log("Infinite controller pulses, manual stop, confirmation and partial budget passed");
+
+  // Circle selects the next price, square goes back. Each interval comes
+  // from the effect already sent, even after the next selection changes.
+  await load(true, 40);
+  await page.click("#padPulseTab");
+  await wait(260);
+  await press([3], 950);
+  await infinite(true);
+  await arm();
+  await press([0]);
+  await press([5]);
+  await press([5], 1150);
+  await page.waitForFunction(() => window.sends.length === 1);
+  await press([1]);
+  await checkChoice("Medium", 15, 2);
+  await page.waitForFunction(() => window.sends.length === 2);
+  await press([2]);
+  await checkChoice("Low", 2, 2);
+  if (process.env.TIPPAD_SHOTS)
+    await page
+      .locator("main")
+      .screenshot({ path: path.join(process.env.TIPPAD_SHOTS, "switch-pad.png") });
+  await page.waitForFunction(() => window.sends.length >= 3, undefined, { timeout: 8000 });
+  await press([11]);
+  await page.waitForSelector("#run", { state: "hidden" });
+  await wait(1300);
+  const clicks = await events();
+  assert.deepEqual(
+    clicks.map((e) => e.command),
+    ["/tip 2", "/tip 15", "/tip 2"],
+  );
+  assert.equal(await page.evaluate(() => window.GM_getValue("sessionSpend.v1")), 19);
+  const short = clicks[1].time - clicks[0].time;
+  const long = clicks[2].time - clicks[1].time;
+  assert(short >= 1100 && short <= 2200, "Expected 1.2 s after Low, got " + short + " ms");
+  assert(long >= 5050 && long <= 6800, "Expected 5.2 s after Medium, got " + long + " ms");
+  console.log("Infinite 2 -> 15 -> 2 intervals (ms)", Math.round(short), Math.round(long));
+
+  // In hidden fullscreen, a price above the room threshold blocks new
+  // clicks until the same direction is held for 1 s and released.
+  await load(false, 40, 2);
+  await page.click("#padPulseTab");
+  await wait(260);
+  await press([12], 950);
+  await page.evaluate(() => document.documentElement.requestFullscreen());
+  await page.waitForSelector("main", { state: "hidden" });
+  await wait(300);
+  await press([4, 10], 1360);
+  await page.waitForSelector("#padPrompt");
+  await press([4], 1140);
+  await page.waitForFunction(() => window.panelRoot.getElementById("mode").textContent === "LIVE");
+  await press([13]);
+  await press([4]);
+  await press([4], 1150);
+  await page.waitForFunction(() => window.sends.length === 1);
+  await press([15]);
+  assert.match(await page.innerText("#noticeText"), /Medium.*15.*Hold/);
+  await press([15]);
+  await wait(750);
+  assert.equal((await events()).length, 1);
+  await buttons(15);
+  await wait(1200);
+  assert.equal((await events()).length, 1);
+  assert.match(await page.innerText("#noticeText"), /Release to confirm/);
+  await buttons();
+  await page.waitForFunction(() => window.sends.length === 2);
+  await press([10]);
+  assert.deepEqual(
+    (await events()).map((e) => e.command),
+    ["/tip 2", "/tip 15"],
+  );
+  assert.equal(await page.textContent("#mode"), "TEST");
+  await page.evaluate(() => document.exitFullscreen());
+  console.log("Hidden fullscreen direction confirmation passed");
 }
 
 async function test() {

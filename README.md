@@ -18,9 +18,11 @@ Try [**Pulse**](docs/en/guide.md#pulse-with-a-controller) in **TEST**. From **Si
 
 ## Pulse without a tip count
 
-**TipPad 1.17.0** adds **∞** to **Pulse**. Before starting, hold ↑, Y or △ for 0.8 seconds and release to toggle it. With a mouse, click **∞** beside the count. Start as usual. The 100-tip cap does not apply to **∞**.
+Before starting **Pulse**, hold ↑, Y or △ for 0.8 seconds and release to toggle **∞**. With a mouse, click **∞** beside the count. Start as usual. The 100-tip cap does not apply to **∞**.
 
-**Set a session limit before using ∞ in LIVE.** With the default limit of **0**, the run can spend your entire available balance. Each live start requires separate confirmation, regardless of the room threshold. Try it first in **TEST**.
+**TipPad 1.18.0** lets you [switch reactions during an ∞ run](docs/en/guide.md#switch-reactions-during-a-run), even while paused. Use ←/→, X/B on Xbox, □/○ on PlayStation or the two on-screen reaction buttons. The gap stays the same in seconds. Switching sends no extra tip.
+
+**Set a session limit before using ∞ in LIVE.** With the default limit of **0**, the run can spend your entire available balance. Each live start requires separate confirmation, regardless of the room threshold. A new price above the threshold also requires confirmation the first time you select it in that run. Try it first in **TEST**.
 
 ## Mouse controls
 
@@ -64,7 +66,7 @@ In **TEST**, press the shoulder button and click the stick on the same side. Hol
 
 Open [**Toys**](docs/en/guide.md#toys) to compare token costs per minute, even without a room profile. Look for ranges such as levels 1-4 for **Random** and 5-20 seconds for **Random time**. Neither has a fixed countdown or per-minute cost. TipPad can also read recognizable public chat notices and broadcaster messages locally or use a menu you paste. These options work without VibeMate.
 
-Select **Preview profile** to review up to 12 single-tip amounts. Saving replaces all 12 assignments and keeps the room's threshold and sequences. This makes the profile manual. A new manual profile created here requires confirmation for every action and starts with no sequences. The menu and countdown cannot confirm a payment or a device response.
+Select **Preview profile** to review up to 12 single-tip amounts. Saving replaces all 12 assignments and keeps the room's threshold and sequences. This makes the profile manual. A new manual profile created here starts with a confirmation threshold of 0 and no programmed sequences. The menu and countdown cannot confirm a payment or a device response.
 
 ## Session controls
 

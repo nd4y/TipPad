@@ -236,6 +236,109 @@ async function run(page) {
   assert.match(await page.innerText("#status"), /check the last charge/);
   console.log("Continuous mouse pulses, caps, insufficient balance and missing receipt passed");
 
+  // Switching during a pending receipt must leave the previous debit and
+  // duration alone. The 19-token cap ends this run after exactly 2 + 15 + 2.
+  const continuous = async (options) => {
+    await load(options);
+    await pulse();
+    await page.click("#pulseInfinite");
+    await arm();
+    await page.click("#startPulse");
+    await page.click("#confirmLive");
+    await page.waitForFunction(() => window.sends.length === 1);
+  };
+  await continuous({ limit: 19, delay: 750 });
+  await page.click("#switchNext");
+  assert.match(await page.innerText("#switchCurrent"), /Medium.*15/);
+  assert.equal(await gap.inputValue(), "2");
+  assert.equal((await sends())[0].updated, undefined);
+  await page.waitForFunction(() => window.sends.length === 2);
+  await page.click("#switchPrev");
+  assert.match(await page.innerText("#switchCurrent"), /Low.*2/);
+  assert.equal(await gap.inputValue(), "2");
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor({ timeout: 8500 });
+  const switched = await sends();
+  assert.deepEqual(
+    switched.map((s) => [s.amount, s.reserved]),
+    [
+      [2, 2],
+      [15, 17],
+      [2, 19],
+    ],
+  );
+  assert(switched[1].time - switched[0].time >= 1150);
+  assert(switched[2].time - switched[1].time >= 5150);
+
+  // An unapproved price blocks the next click. Confirming it once in the
+  // current run permits a round trip without another prompt.
+  await continuous({ limit: 200, delay: [2400, 100] });
+  await page.click("#switchNext");
+  await page.click("#switchNext");
+  assert.match(await page.innerText("#switchConfirm"), /High.*50/);
+  await page.waitForTimeout(1400);
+  assert.equal((await sends()).length, 1);
+  assert.equal((await sends())[0].updated, undefined);
+  assert(await page.isEnabled("#switchConfirm"));
+  assert.match(await page.innerText("#status"), /High.*50.*Confirm/);
+  await page.click("#switchConfirm");
+  assert.match(await page.innerText("#switchCurrent"), /High.*50/);
+  assert.equal((await sends()).length, 1);
+  await page.waitForFunction(() => window.sends.length === 2);
+  assert.deepEqual(
+    (await sends()).map((s) => s.reserved),
+    [2, 52],
+  );
+  await page.click("#switchPrev");
+  await page.click("#switchNext");
+  assert(await page.isHidden("#switchConfirm"));
+  assert.match(await page.innerText("#switchCurrent"), /High.*50/);
+  await page.click("#halt");
+
+  await continuous({ limit: 10 });
+  await page.click("#switchNext");
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert.deepEqual(
+    (await sends()).map((s) => s.reserved),
+    [2],
+  );
+  await continuous({ limit: 100 });
+  await page.click("#switchNext");
+  await page.click("#switchNext");
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor({ timeout: 9000 });
+  assert.deepEqual(
+    (await sends()).map((s) => s.reserved),
+    [2],
+  );
+  assert.match(await page.innerText("#status"), /timed out/);
+  console.log("Continuous switching, delayed receipts, price consent, timeout and budget passed");
+
+  for (const language of ["en", "ru"]) {
+    await load({ language });
+    await page.click("#compact");
+    await pulse();
+    await page.click("#pulseInfinite");
+    await page.click("#startPulse");
+    await page.click("#switchNext");
+    await page.locator("#status").filter({ hasText: "Medium" }).waitFor();
+    assert.equal(await gap.inputValue(), "2");
+    await shot(language === "en" ? "switch-en.png" : "switch.png");
+    await page.click("#freeze");
+    await page.check("#wideGap");
+    await gap.press("End");
+    assert.equal(await gap.inputValue(), "250");
+    await page.click("#switchPrev");
+    assert.equal(await gap.inputValue(), "250");
+    await gap.press("ArrowLeft");
+    assert.equal(await gap.inputValue(), "249");
+    assert.equal(await gap.getAttribute("max"), "250");
+    await gap.press("ArrowRight");
+    assert(await page.isDisabled("#switchPrev"));
+    await page.click("#switchNext");
+    assert.equal(await gap.inputValue(), "250");
+    await page.click("#halt");
+    await untouched();
+  }
+
   // Both the session limit and the confirmation threshold apply to the sum.
   await load({ limit: 5 });
   await pulse();
