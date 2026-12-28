@@ -39,16 +39,22 @@ assert.throws(() => stamp(src.replace("// @updateURL", "// @downloadURL"), "1.3.
 console.log("Stable/Beta metadata, versions and shared userscript identity passed");
 const core = vm.runInNewContext(
   src.slice(0, src.indexOf("const demo =")) +
-    "return {controller,panelGesture,activationGesture,activationConfirmation,pulseStick,original,valid,plan,examples,patternsFor,preference,chooseLayout,sequenceSteps}; })();",
+    "return {controller,panelGesture,activationGesture,activationConfirmation,pulseStick,original,valid,plan,examples,patternsFor,preference,chooseLayout,nextStep}; })();",
 );
 // The count picker ends at 100. A continuous run never expands that array.
 const oneStep = { amount: 2 };
-const continuous = core.sequenceSteps({ infinite: true, steps: [oneStep] });
-for (let i = 0; i < 1001; i++) assert.equal(continuous.next().value, oneStep);
-continuous.return();
-assert.equal(continuous.next().done, true);
-assert.deepEqual([...core.sequenceSteps({ steps: [oneStep, oneStep] })], [oneStep, oneStep]);
-console.log("Continuous iterator passed 1001 steps and stopped on return");
+const alternate = { amount: 15 };
+const continuous = { infinite: true, steps: [oneStep] };
+for (let i = 0; i < 1001; i++) {
+  const choice = i % 2 ? alternate : oneStep;
+  assert.equal(core.nextStep(continuous, i, choice), choice);
+}
+assert.equal(continuous.steps.length, 1);
+const fixed = { steps: [oneStep, alternate] };
+assert.equal(core.nextStep(fixed, 0, alternate), oneStep);
+assert.equal(core.nextStep(fixed, 1, oneStep), alternate);
+assert.equal(core.nextStep(fixed, 2, oneStep), undefined);
+console.log("1001 alternating continuous steps and fixed sequence boundaries passed");
 const amounts = [2, 5, 20, 25, 3, 6, 9, 12, 10, 30, 40, 60];
 assert.deepEqual(
   Array.from(core.original, (row) => row[0]),
