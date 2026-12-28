@@ -2,13 +2,22 @@
 
 [Русский](README.ru.md) · [Controls and safety](docs/en/guide.md) · [Development](docs/en/development-standard.md)
 
-TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation controller. Use the D-pad on the left or the face buttons on the right. Practice offline, then set a confirmation threshold and four sequences for each room in Violentmonkey.
+TipPad lets you send Chaturbate tips from a floating panel with a mouse or one hand on an Xbox or PlayStation controller. Practice offline, then set a confirmation threshold and four sequences for each room in Violentmonkey.
 
 ![Sequences and token totals in practice mode](docs/images/series-en.png)
 
 **TipPad starts in English.** To switch to Russian, open **Panel settings** using the sliders in the header and select **Language** → **Русский**. Violentmonkey saves the choice for all rooms. Changing the language leaves live sending off.
 
-## Try it without spending
+## Mouse controls
+
+**TipPad 1.15.0** adds [**Mouse**](docs/en/guide.md#mouse-controls) to the full panel and **Mini**. No controller is required. Switching between mouse and controller returns you to **TEST**.
+
+- In **TEST**, choose **Single tip** and click a reaction to preview its amount. In **LIVE**, this click can spend tokens immediately.
+- Choose **Pulse**, pick a reaction with a fixed duration and set the gap after each reaction. For a one-second reaction and a 0.2-second gap, TipPad aims to send every 1.2 seconds. Check the count and total before selecting **Start**. You can move the slider during a run.
+
+The room threshold applies to the **whole run**. Actual device timing can vary. For mouse control over fullscreen video, enable **Show in fullscreen player** in **Panel settings**.
+
+## Try the controller without spending
 
 1. Save [demo.html](demo.html) and [TipPad.user.js](TipPad.user.js) in the same folder. Open the HTML file in a desktop browser. The demo has no payment controls.
 2. Connect one compatible controller. TipPad ignores Keychron receivers and unsupported devices. Focus the page, press a button and release it. Check the labels in **Auto**. Select **Xbox** or **PlayStation** if needed.
@@ -23,11 +32,11 @@ TipPad lets you send Chaturbate tips with one hand on an Xbox or PlayStation con
 
 Open a room with VibeMate. You can leave the widget closed. When the room's menu loads, look for **Auto profile · VibeMate** above the buttons. Check the assignments in **Profiles** and try them in **TEST**. Setup leaves live sending off.
 
-**TipPad 1.14.0** shows device names, connection checks and disconnects reported by VibeMate. **Unknown** and **Saved menu** do not confirm a connection. TipPad keeps the last 64 menus locally and compares **previous → current** on changes and return visits. Automatic assignment changes turn off **LIVE**. Manual profiles keep their assignments.
+TipPad shows device names, connection checks and disconnects reported by VibeMate. **Unknown** and **Saved menu** do not confirm a connection. TipPad keeps the last 64 menus locally and compares **previous → current** on changes and return visits. Automatic assignment changes turn off **LIVE**. Manual profiles keep their assignments.
 
 If no menu is available, open **Profiles**, select **demo_room**, choose **Copy profile**, check the room name, edit the amounts and select **Save**. The example template cannot send tips. You can also [create a profile from the room menu](docs/en/guide.md#toys).
 
-**TipPad sends tips only through public room chat.** It enters the [Chaturbate command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is the number of tokens, and clicks the site's chat send button once. It never falls back to the tip form or retries a command. If the result is unclear, check your balance. For 60 seconds, repeating the same amount in that room requires [controller confirmation](docs/en/guide.md#confirm-or-cancel), even below the threshold. This includes starting a sequence with a matching step.
+**TipPad sends tips only through public room chat.** It enters the [Chaturbate command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is the number of tokens, and clicks the site's chat send button once. It never falls back to the tip form or retries a command. If the result is unclear, check your balance. For 60 seconds, repeating the same amount in that room requires [confirmation](docs/en/guide.md#confirm-or-cancel), even below the threshold. This includes starting a sequence with a matching step.
 
 1. Stay in **TEST** to practice without spending. Open public chat, leave the message box empty and select **Check chat**. This check types and sends nothing.
 2. To spend tokens, select **Enable live tips** or use the [one-handed controller gesture](docs/en/guide.md#enable-live-tips-with-one-hand). Check the recipient, confirmation threshold and session limit. Select **Enable** and look for **LIVE**, or select **Cancel** to stay in **TEST**.
@@ -55,7 +64,7 @@ Keep all rooms on the same host in the same browser profile. Only one of those t
 
 ## Adjust the floating panel
 
-**Double-click either stick** (LS or RS, L3 or R3) to collapse or expand the visible panel, even without a room profile. Press and release the same stick twice. Holding it for 0.8 seconds switches between single tips and sequences.
+With controller input active, **double-click either stick** (LS or RS, L3 or R3) to collapse or expand the visible panel, even without a room profile. Press and release the same stick twice. Holding it for 0.8 seconds switches between single tips and sequences.
 
 Drag the dotted header to move the panel, or focus the header and use the arrow keys. Open **Panel settings** using the sliders in the header to [choose a corner, scale and idle opacity](docs/en/guide.md#floating-panel).
 
@@ -75,7 +84,7 @@ To [import settings](docs/en/guide.md#transfer-settings), click **Choose YAML** 
 
 TipPad is experimental. It targets desktop Chromium browsers with Violentmonkey and the site's split chat layout. A changed layout can prevent sending. There is no packaged release.
 
-Target controllers include Xbox (including Elite Series 2), DualShock 4, DualSense and DualSense Edge. The browser must report `mapping="standard"` and at least 16 buttons. If it reports multiple compatible controllers, TipPad blocks sending. Offline tests simulate the controller and chat. Physical controllers and live tip delivery remain unverified. See the [button map](docs/en/guide.md) before using a new controller.
+Target controllers include Xbox (including Elite Series 2), DualShock 4, DualSense and DualSense Edge. The browser must report `mapping="standard"` and at least 16 buttons. If it reports multiple compatible controllers, TipPad blocks controller input. Offline tests simulate the controller and chat. Physical controllers and live tip delivery remain unverified. See the [button map](docs/en/guide.md) before using a new controller.
 
 Profiles stay in userscript storage. TipPad uses the room's public chat and does not ask for credentials. To report a problem, open a GitHub issue with synthetic values and the browser and script versions. Keep personal room names, balances and session data out of reports.
 

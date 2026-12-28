@@ -683,6 +683,16 @@ async function browserTest() {
     assert.equal(await page.locator("#arm").isVisible(), false);
     assert.equal(await page.locator("#probe").isVisible(), false);
     assert.equal(await page.locator("#grid span").count(), 12);
+    await page.click("#mouseTab");
+    await page.click("#pulseTab");
+    await page.click('#mouseGrid button[data-amount="2"]');
+    assert.match(await page.innerText("#pulseInfo"), /1[.,]2/);
+    await page.click("#startPulse");
+    await page.waitForSelector("#run");
+    await page.click("#halt");
+    // Let the cancelled step leave the playback loop before switching inputs.
+    await page.waitForTimeout(150);
+    await page.click("#singleTab");
     await page.click('[data-layout="ps"]');
     await page.click("#seriesTab");
     assert.equal(await page.locator(".card").count(), 4);
