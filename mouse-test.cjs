@@ -109,6 +109,8 @@ async function run(page) {
   await page.click("#compact");
   await pulse();
   await shot("mouse.png");
+  await page.click("#pulseInfinite");
+  await shot("infinite-ru.png");
   await untouched();
 
   await load();
@@ -169,6 +171,70 @@ async function run(page) {
   await page.click("#confirmLive");
   await page.waitForFunction(() => window.sends.length === 1);
   assert.equal((await sends())[0].reserved, 50);
+
+  // A continuous run has no upfront total. Cancel without reserving anything,
+  // then use the last full step in a partially spent session.
+  await load({ limit: 9 });
+  await pulse();
+  await page.fill("#pulseCount", "31");
+  await page.click("#pulseInfinite");
+  assert(await page.isHidden("#pulseCount"));
+  await page.click("#pulseInfinite");
+  assert.equal(await page.inputValue("#pulseCount"), "31");
+  await page.fill("#pulseCount", "");
+  await page.click("#pulseInfinite");
+  await shot("infinite-en.png");
+  await page.evaluate(() => GM_setValue("sessionSpend.v1", 7));
+  await arm();
+  await page.click("#startPulse");
+  assert.match(await page.innerText("#liveLimit"), /∞.*2 tokens.*Remaining 2 tokens/);
+  await page.click("#cancelLive");
+  assert.deepEqual(await sends(), []);
+  assert.equal(await page.evaluate(() => GM_getValue("sessionSpend.v1")), 7);
+  await page.click("#startPulse");
+  await page.click("#confirmLive");
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert.deepEqual(
+    (await sends()).map((r) => r.reserved),
+    [9],
+  );
+  assert.match(await page.innerText("#status"), /Session limit.*0 tokens/);
+
+  // No session cap still means explicit consent and whole tips only.
+  await load({ limit: 0 });
+  await pulse();
+  await page.click("#pulseInfinite");
+  await page
+    .locator('[data-testid="header-token-balance"]')
+    .evaluate((el) => (el.textContent = "3 tokens"));
+  await arm();
+  await page.click("#startPulse");
+  assert.match(await page.innerText("#liveLimit"), /∞.*No spending limit/);
+  assert.match(await page.innerText("#liveWarning"), /entire balance/);
+  await untouched();
+  await page.click("#confirmLive");
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert.match(await page.innerText("#status"), /Insufficient balance/);
+  assert.deepEqual(
+    (await sends()).map((r) => r.reserved),
+    [2],
+  );
+
+  // No receipt means no next attempt, even after several target intervals.
+  await load({ limit: 0, delay: null });
+  await pulse();
+  await page.click("#pulseInfinite");
+  await arm();
+  await page.click("#startPulse");
+  await page.click("#confirmLive");
+  await page.waitForFunction(() => window.sends.length === 1);
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor({ timeout: 8000 });
+  assert.deepEqual(
+    (await sends()).map((r) => r.reserved),
+    [2],
+  );
+  assert.match(await page.innerText("#status"), /check the last charge/);
+  console.log("Continuous mouse pulses, caps, insufficient balance and missing receipt passed");
 
   // Both the session limit and the confirmation threshold apply to the sum.
   await load({ limit: 5 });

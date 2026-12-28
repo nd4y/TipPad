@@ -60,9 +60,19 @@ async function run(page) {
       : route.abort(),
   );
   const wait = (ms) => page.waitForTimeout(ms);
-  const load = async (right) => {
+  const load = async (right, limit) => {
     await page.goto(url);
     await page.evaluate(fixture, right);
+    if (limit !== undefined)
+      await page.evaluate((limit) => {
+        window.GM_setValue("controls.v1", {
+          limit,
+          strength: 0,
+          request: true,
+          confirm: true,
+          stop: true,
+        });
+      }, limit);
     await page.addScriptTag({ path: path.join(__dirname, "TipPad.user.js") });
     await page.waitForSelector("#padPulseTab");
     await wait(260);
@@ -196,6 +206,17 @@ async function run(page) {
   await press([12]);
   assert.equal(await page.inputValue("#pulseCount"), "10");
   assert.match(await page.innerText("#pulseCost"), /\b20\b/);
+  const infinite = async (on) => {
+    assert.equal(await page.getAttribute("#pulseInfinite", "aria-pressed"), String(on));
+    assert.equal(await page.isHidden("#pulseCount"), on);
+    assert(await page.isHidden("#run"), "changing the repeat setting must never start a run");
+  };
+  // Holding a settings button past the payment timeout is still safe.
+  await press([12], 2750);
+  await infinite(true);
+  await press([12]);
+  await infinite(false);
+  assert.equal(await page.inputValue("#pulseCount"), "10", "restore the previous finite count");
   await press([6, 10], 950);
   assert.notEqual(await page.getAttribute("#padPulseTab", "aria-pressed"), "true");
   assert.deepEqual(await events(), []);
@@ -215,6 +236,10 @@ async function run(page) {
   await press([15]);
   assert.match(await page.innerText("#noticeText"), /15 × 5 = 75 tokens/);
   await press([14]);
+  assert.match(await page.innerText("#noticeText"), /2 × 5 = 10 tokens/);
+  await press([12], 950);
+  assert.match(await page.innerText("#noticeText"), /∞.*2 tokens/);
+  await press([12]);
   assert.match(await page.innerText("#noticeText"), /2 × 5 = 10 tokens/);
   await axis(1, 1);
   await page.waitForFunction(() => window.panelRoot.getElementById("gap").valueAsNumber > 10);
@@ -250,6 +275,65 @@ async function run(page) {
   await press([11]);
   await page.waitForSelector("#run", { state: "hidden" });
   assert.deepEqual(await events(), []);
+
+  // Left-hand practice continues beyond five steps, even when the session
+  // budget could not pay for a single tip. A stick click stops it.
+  await load(false, 1);
+  await page.click("#padPulseTab");
+  await wait(260);
+  await press([12], 950);
+  await infinite(true);
+  await press([13]);
+  await page.waitForSelector("#run");
+  await wait(170);
+  await axis(1, -1);
+  await page.waitForFunction(() => window.panelRoot.getElementById("gap").valueAsNumber === 1);
+  await axis(1, 0);
+  await wait(5500);
+  assert(await page.isVisible("#run"), "infinite practice must outlast the saved count");
+  await press([4]);
+  assert.equal(await page.innerText("#freeze"), "Resume");
+  assert.match(await page.innerText("#remaining"), /∞/);
+  await press([4]);
+  assert.equal(await page.innerText("#freeze"), "Pause");
+  await press([10]);
+  await page.waitForSelector("#run", { state: "hidden" });
+  assert.deepEqual(await events(), []);
+  assert.deepEqual(await page.evaluate(() => window.drafts), []);
+  assert.equal(await page.evaluate(() => window.GM_getValue("sessionSpend.v1", 0)), 0);
+
+  // Right-hand live playback requires confirmation even at 2 tokens per tip
+  // with a room threshold of 15. Five tokens allow exactly two full steps.
+  await load(true, 5);
+  await page.click("#padPulseTab");
+  await wait(260);
+  await press([3], 950);
+  await infinite(true);
+  if (process.env.TIPPAD_SHOTS)
+    await page
+      .locator("main")
+      .screenshot({ path: path.join(process.env.TIPPAD_SHOTS, "infinite-pad.png") });
+  await press([3], 950);
+  await infinite(false);
+  assert.equal(await page.inputValue("#pulseCount"), "5");
+  await arm();
+  await press([3], 950);
+  await infinite(true);
+  await press([0]);
+  assert(await page.isHidden("#run"));
+  assert.match(await page.innerText("#status"), /∞.*2 ток.*5 ток/);
+  await press([5]);
+  assert.deepEqual(await page.evaluate(() => window.drafts), []);
+  await press([5], 1150);
+  await page.waitForFunction(() => window.sends.length >= 2);
+  await page.waitForSelector("#run", { state: "hidden" });
+  await wait(1300);
+  assert.deepEqual(
+    (await events()).map((e) => e.command),
+    ["/tip 2", "/tip 2"],
+  );
+  assert.equal(await page.evaluate(() => window.GM_getValue("sessionSpend.v1")), 4);
+  console.log("Infinite controller pulses, manual stop, confirmation and partial budget passed");
 }
 
 async function test() {

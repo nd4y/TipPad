@@ -10,20 +10,26 @@ TipPad lets you send Chaturbate tips from a floating panel with a mouse or one h
 
 ## Pulse with either hand
 
-In **TipPad 1.16.0**, try [**Pulse**](docs/en/guide.md#pulse-with-a-controller) in **TEST**. From **Single tips** or **Sequences**, squeeze a trigger fully and click the stick on that side. Hold both for 0.8 seconds and release. Use **LT + LS** or **RT + RS** on Xbox, **L2 + L3** or **R2 + R3** on PlayStation.
+Try [**Pulse**](docs/en/guide.md#pulse-with-a-controller) in **TEST**. From **Single tips** or **Sequences**, squeeze a trigger fully and click the stick on that side. Hold both for 0.8 seconds and release. Use **LT + LS** or **RT + RS** on Xbox, **L2 + L3** or **R2 + R3** on PlayStation.
 
-- Pick a timed reaction with ←/→, X/B or □/○. Check the count and total. Tap ↓, A or × to start.
+- Pick a timed reaction with ←/→, X/B or □/○. Check the amount per tip and the count or **∞**. Tap ↓, A or × to start.
 - **Tilt either stick up to shorten the gap or down to lengthen it**, even during a run. Tilt farther to adjust faster. Release to keep the value.
 - **Click either stick to stop** and return to **TEST**. To pause or resume, tap LB/RB or L1/R1.
+
+## Pulse without a tip count
+
+**TipPad 1.17.0** adds **∞** to **Pulse**. Before starting, hold ↑, Y or △ for 0.8 seconds and release to toggle it. With a mouse, click **∞** beside the count. Start as usual. The 100-tip cap does not apply to **∞**.
+
+**Set a session limit before using ∞ in LIVE.** With the default limit of **0**, the run can spend your entire available balance. Each live start requires separate confirmation, regardless of the room threshold. Try it first in **TEST**.
 
 ## Mouse controls
 
 Select [**Mouse**](docs/en/guide.md#mouse-controls) in the full panel or **Mini**. This tab ignores controller input. Switching between mouse and controller returns you to **TEST**.
 
 - In **TEST**, choose **Single tip** and click a reaction to preview its amount. In **LIVE**, this click can spend tokens immediately.
-- Choose **Pulse**, pick a reaction with a fixed duration and set the gap after each reaction. For a one-second reaction and a 0.2-second gap, TipPad aims to send every 1.2 seconds. Check the count and total before selecting **Start**. You can move the slider during a run.
+- Choose **Pulse**, pick a reaction with a fixed duration and set the gap after each reaction. For a one-second reaction and a 0.2-second gap, TipPad aims to send every 1.2 seconds. Check the amount per tip and the count or **∞** before selecting **Start**. You can move the slider during a run.
 
-The room threshold applies to the **whole run**. Actual device timing can vary. For mouse control over fullscreen video, enable **Show in fullscreen player** in **Panel settings**.
+For a fixed count, the room threshold applies to the **whole run**. Actual device timing can vary. For mouse control over fullscreen video, enable **Show in fullscreen player** in **Panel settings**.
 
 ## Try the controller without spending
 
@@ -36,7 +42,7 @@ The room threshold applies to the **whole run**. Actual device timing can vary. 
 
 [Install Stable](https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js) (default) with [Violentmonkey](https://violentmonkey.github.io/). For early testing, choose [Beta](https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js). Keep one copy enabled. Violentmonkey checks the selected channel when automatic updates are on. For an older installation, open the desired link once and confirm replacement. See [switching channels](docs/en/guide.md#updates).
 
-**[Automatic room profiles](docs/en/guide.md#automatic-room-profiles) default to 15 tokens.** In **LIVE**, tips up to and including this threshold can go through without further confirmation. This also applies to cached automatic profiles. To confirm every tip, open **Panel settings** → **Auto profiles**, set **Send without confirmation up to** to **0** and select **Apply**. Manually saved profiles keep their own thresholds.
+**[Automatic room profiles](docs/en/guide.md#automatic-room-profiles) default to 15 tokens.** In **LIVE**, tips up to and including this threshold can go through without further confirmation. This also applies to cached automatic profiles. To confirm each single tip or sequence start, open **Panel settings** → **Auto profiles**, set **Send without confirmation up to** to **0** and select **Apply**. Manually saved profiles keep their own thresholds.
 
 Open a room with VibeMate. You can leave the widget closed. When the room's menu loads, look for **Auto profile · VibeMate** above the buttons. Check the assignments in **Profiles** and try them in **TEST**. Setup leaves live sending off.
 
@@ -48,7 +54,7 @@ If no menu is available, open **Profiles**, select **demo_room**, choose **Copy 
 
 1. Stay in **TEST** to practice without spending. Open public chat, leave the message box empty and select **Check chat**. This check types and sends nothing.
 2. To spend tokens, select **Enable live tips** or use the [one-handed controller gesture](docs/en/guide.md#enable-live-tips-with-one-hand). Check the recipient, confirmation threshold and session limit. Select **Enable** and look for **LIVE**, or select **Cancel** to stay in **TEST**.
-3. When you copy the sample, its threshold of 15 tokens applies to a single tip or the entire sequence. Set the room threshold to 0 to confirm every action. Outside fullscreen, press Esc to turn off live sending. Read the [chat instructions](docs/en/guide.md#check-chat-and-enable-live-tips) before enabling payments.
+3. When you copy the sample, its threshold of 15 tokens applies to a single tip or the full cost of a fixed-length sequence. Set the room threshold to 0 to confirm each single tip or sequence start. Outside fullscreen, press Esc to turn off live sending. Read the [chat instructions](docs/en/guide.md#check-chat-and-enable-live-tips) before enabling payments.
 
 ### Enable live tips with one hand
 

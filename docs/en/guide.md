@@ -18,27 +18,40 @@ The change takes effect immediately. Violentmonkey saves it for all rooms. In th
 
 ## Pulse with a controller
 
-TipPad 1.16.0 lets you control the whole run with either hand. You need a room profile and at least one reaction with a fixed duration. Start in **TEST**. If **Mouse** is open, switch to **Single tips** or **Sequences** first.
+TipPad lets you control the whole run with either hand. You need a room profile and at least one reaction with a fixed duration. Start in **TEST**. If **Mouse** is open, switch to **Single tips** or **Sequences** first.
 
 Select **Pulse** or use one of the combinations below. Squeeze the trigger fully and click the stick on the same side. Hold both for **0.8 seconds** and release them. Check that **Pulse** is active before you press a direction or face button. Repeat the gesture while idle to return to **Single tips**.
 
 ![Pulse controls with the reaction, gap and total cost](../images/pad-pulse-en.png)
 
-| Action                       | Left hand      | Right hand     |
-| ---------------------------- | -------------- | -------------- |
-| Enter or exit on Xbox        | LT + LS        | RT + RS        |
-| Enter or exit on PlayStation | L2 + L3        | R2 + R3        |
-| Previous / next reaction     | ← / →          | X / B or □ / ○ |
-| Change tip count             | ↑              | Y or △         |
-| Start                        | ↓              | A or ×         |
-| Pause or resume              | LB or L1       | RB or R1       |
-| Stop and return to **TEST**  | Click LS or L3 | Click RS or R3 |
+| Action                       | Left hand        | Right hand            |
+| ---------------------------- | ---------------- | --------------------- |
+| Enter or exit on Xbox        | LT + LS          | RT + RS               |
+| Enter or exit on PlayStation | L2 + L3          | R2 + R3               |
+| Previous / next reaction     | ← / →            | X / B or □ / ○        |
+| Change tip count             | Tap ↑            | Tap Y or △            |
+| Toggle ∞ before starting     | Hold ↑ for 0.8 s | Hold Y or △ for 0.8 s |
+| Start                        | ↓                | A or ×                |
+| Pause or resume              | LB or L1         | RB or R1              |
+| Stop and return to **TEST**  | Click LS or L3   | Click RS or R3        |
 
 **Tilt either stick up to shorten the gap or down to lengthen it.** You can adjust it before starting and during the run. A slight tilt changes the gap slowly in 0.1-second steps. Tilt farther for faster changes. The [range](#set-the-rhythm) expands automatically. Release the stick to keep the value. TipPad ignores small movements near the center to prevent drift.
 
-**Check the full cost before starting.** The count cycles through 5 → 10 → 20 → 50 → 100 → 2 → 5. The confirmation threshold and session limit apply to the entire run. If prompted, [tap and then hold the same shoulder button](#confirm-or-cancel). Release it after confirmation.
+**For a fixed count, check the full cost before starting.** Tap the count button to cycle through 5 → 10 → 20 → 50 → 100 → 2 → 5. The confirmation threshold and session limit apply to the entire run. If prompted, [tap and then hold the same shoulder button](#confirm-or-cancel). Release it after confirmation.
 
 During playback, any D-pad or face button also stops the run and returns TipPad to **TEST**. Stopping cannot reverse a payment already attempted. As with mouse control, a menu change, a reported disconnect or a visible VibeMate **Auto Tip** run stops live pulses.
+
+## Pulse without a tip count
+
+In TipPad 1.17.0, select **∞** before starting to repeat one effect until you stop. You can skip the count. Try it in **TEST** without spending tokens or using the session allowance.
+
+**Set a [session limit](#session-limit) before using ∞ in LIVE.** A session limit of **0** leaves spending uncapped. The run can spend your entire available balance.
+
+1. Choose a reaction and check the amount per tip. Before starting, hold ↑, Y or △ for **0.8 seconds** and release to turn **∞** on or off. A short tap in **∞** restores the previous count. With a mouse, click **∞** next to **Tips**.
+2. Tap ↓, A or ×, or click **Start**. In **LIVE**, each **∞** start requires separate confirmation, even for one token per tip. Check the recipient and amount. Use the [shoulder button gesture](#confirm-or-cancel) with either hand or click **Send** in the mouse dialog. This confirms the run once.
+3. Adjust the gap with a stick or slider as usual. Tap LB/RB or L1/R1 to pause or resume. Click either stick or select **Stop** to end the run.
+
+Before each live tip, TipPad checks that both the balance and any remaining session allowance cover a full step. With 5 tokens left and a 2-token step, TipPad sends twice, leaves 1 token and returns to **TEST**. It never reduces a tip to spend the remainder. The usual menu, connection, balance and Auto Tip checks still apply. TipPad never retries an uncertain payment.
 
 ## Mouse controls
 
@@ -52,7 +65,7 @@ Check the buttons against the room's [toy menu](#toys) or saved profile. Try **S
 
 1. Choose **Pulse** and select a reaction with a fixed duration. **Random** and **Random time** have no reliable duration for this mode.
 2. Adjust **Gap after effect** in 0.1-second steps. The initial gap is 20% of the reaction duration. Choosing a different duration keeps the same proportion within the slider's range. Expand the range for longer breaks.
-3. Under **Tips**, enter the number of tips from 2 to 100 (default 5). Check the estimated pace and total before selecting **Start**. Five tips of 2 tokens cost 10 tokens. The threshold and session limit apply to the **full 10 tokens**.
+3. Under **Tips**, enter a fixed count from 2 to 100 (default 5) or select [**∞**](#pulse-without-a-tip-count). Check the pace and cost per tip. For a fixed count, also check the total. Five tips of 2 tokens cost 10 tokens. The threshold and session limit apply to the **full 10 tokens**. Select **Start**.
 4. Adjust the gap during the run, or select **Pause**, **Resume** or **Stop**. If TipPad has already started typing a chat command (about 70 ms before sending), the new gap takes effect on the next cycle. Stopping cannot reverse a tip already attempted. These settings are temporary.
 
 | Reaction | Default gap | Normal range | Extended range | Default interval between sends |
@@ -147,7 +160,7 @@ TipPad reads the VibeMate 1.6.2 widget's page elements, including hidden element
 2. In **Send without confirmation up to**, enter a whole number from 0 to 999999. Use **0** to confirm every action, as in 1.12.0.
 3. Select **Apply**. All automatic profiles share this setting. Manually saved and imported profiles keep their own thresholds.
 
-For example, with a threshold of 15, a 15-token tip normally goes through on release and a 16-token tip requires the [tip confirmation gesture](#confirm-or-cancel). The [session limit](#session-limit) still applies. Setting the threshold to 0 requires confirmation for every tip. Setting the session limit to 0 removes the overall spending cap.
+For example, with a threshold of 15, a 15-token tip normally goes through on release and a 16-token tip requires the [tip confirmation gesture](#confirm-or-cancel). The [session limit](#session-limit) still applies. Setting the threshold to 0 requires confirmation for each single tip or sequence start. Setting the session limit to 0 removes the overall spending cap.
 
 ### Which profile takes priority
 
@@ -225,7 +238,7 @@ Start in **TEST** with all buttons released. If the panel is collapsed to **+**,
 2. When the dialog opens, **release both buttons**. Check the room name, confirmation threshold and session limit. Wait until the prompt names the button to hold.
 3. Hold **only the same shoulder button** for **1 second**. For example, after **RB + RS**, release both and then hold **RB** alone. Release it and check for **LIVE**.
 
-Complete the gesture within 10 seconds of the dialog opening. Another button, an early release during the final hold or a timeout cancels the request. If you cannot read the dialog, let it expire and exit fullscreen. Enabling live tips alone sends nothing. For amounts above your threshold, use the separate [tip confirmation gesture](#confirm-or-cancel).
+Complete the gesture within 10 seconds of the dialog opening. Another button, an early release during the final hold or a timeout cancels the request. If you cannot read the dialog, let it expire and exit fullscreen. Enabling live tips alone sends nothing. For amounts above your threshold and every live **∞** start, use the separate [tip confirmation gesture](#confirm-or-cancel).
 
 ## Session limit
 
@@ -234,7 +247,7 @@ Complete the gesture within 10 seconds of the dialog opening. Another button, an
 Open **Session** to set a token limit across all rooms. TipPad tracks the total since the last manual reset. The default session limit of **0** allows any total. The room threshold works independently. A threshold of 0 requires confirmation every time.
 
 - TipPad adds each live tip to the total immediately before clicking the chat send button, even with the limit off. **TEST** does not spend tokens or increase the total. An uncertain result still counts. Check actual charges on the site.
-- The whole sequence, including repeats, must fit the remaining allowance before it starts. Each step counts only when attempted. With 20 tokens left, a sequence of 2, 5 and 10 can start. Stopping after the first step leaves 18. With 16 tokens left, the same sequence cannot start.
+- A fixed-length sequence, including repeats, must fit the remaining allowance before it starts. Each step counts only when attempted. With 20 tokens left, a sequence of 2, 5 and 10 can start. Stopping after the first step leaves 18. With 16 tokens left, the same sequence cannot start. With **∞**, each step must fit the remaining allowance.
 - Reloading a tab, turning off live sending, changing the limit, importing settings or updating the script keeps the total. To reset it, select **New session** and confirm. Resetting the counter cannot reverse a payment.
 
 - Reaching the limit turns off live sending. Raising or removing a limit via import requires ticking a box in the preview.
@@ -291,7 +304,7 @@ Try both sides in **TEST** first. [Enable live tips](#check-chat-and-enable-live
 
 ## Confirm or cancel
 
-In **LIVE**, TipPad checks the amount of a single tip or the total cost of a sequence, including a **Pulse** run. The session limit always applies. Amounts up to and including the room threshold normally go through on a click or controller button release.
+In **LIVE**, TipPad compares a single tip or the total of a fixed-length run with the room threshold. Amounts up to and including the threshold normally go through on a click or controller button release. Starting **∞** always requires separate confirmation, regardless of the amount per tip. The session limit applies in both modes.
 
 **For 60 seconds after an uncertain attempt, repeating the same amount in that room requires confirmation**, even below the threshold. This includes starting a sequence with a step of that amount. TipPad treats an attempt as uncertain if it clicks the chat send button but cannot verify the exact balance decrease, including when the balance is unavailable or an error occurs after the click. Check your balance first. TipPad never retries automatically.
 
@@ -309,7 +322,7 @@ Switching tabs, losing focus or disconnecting the controller turns off live send
 
 Choose **Sequences** or press either stick (LS/RS or L3/R3) for 0.8 seconds and release. Click a row to edit it. To run it, tap the corresponding direction or face button. For example, `2@1;5@2;10` sends 2, waits one second, sends 5, waits two seconds and sends 10. An amount without an explicit delay uses the common interval. The last delay only applies if another cycle follows.
 
-The maximum is 100 sends per run. Amounts are integers from 1 to 999999. Intervals are whole seconds from 1 to 3600. The site may impose additional limits. The threshold applies to the sum of all cycles. Confirm the complete cost and verify that the balance is visible. The preview adds up the delays. Actual time includes processing.
+A programmed sequence can send up to 100 tips per run. Amounts are integers from 1 to 999999. Intervals are whole seconds from 1 to 3600. The site may impose additional limits. The threshold applies to the sum of all cycles. Confirm the complete cost and verify that the balance is visible. The preview adds up the delays. Actual time includes processing.
 
 Tap a shoulder button (LB/RB or L1/R1) between steps to pause and again to continue. During command entry this cancels the run. A submitted step still needs a balance check. Any other gamepad button, **Stop** or Esc (if TipPad receives it) stops the run.
 
