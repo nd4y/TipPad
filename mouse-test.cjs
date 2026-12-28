@@ -308,6 +308,8 @@ async function run(page) {
   await arm();
   await page.click("#startPulse");
   await page.waitForFunction(() => window.sends.length === 2);
+  assert(await gap.isVisible());
+  assert(await page.isHidden("#padStop"));
   await gap.press("End");
   assert.equal(await gap.inputValue(), "10");
   await page.waitForFunction(() => window.sends[2]?.updated);

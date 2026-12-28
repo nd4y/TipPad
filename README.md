@@ -8,9 +8,17 @@ TipPad lets you send Chaturbate tips from a floating panel with a mouse or one h
 
 **TipPad starts in English.** To switch to Russian, open **Panel settings** using the sliders in the header and select **Language** → **Русский**. Violentmonkey saves the choice for all rooms. Changing the language leaves live sending off.
 
+## Pulse with either hand
+
+In **TipPad 1.16.0**, try [**Pulse**](docs/en/guide.md#pulse-with-a-controller) in **TEST**. From **Single tips** or **Sequences**, squeeze a trigger fully and click the stick on that side. Hold both for 0.8 seconds and release. Use **LT + LS** or **RT + RS** on Xbox, **L2 + L3** or **R2 + R3** on PlayStation.
+
+- Pick a timed reaction with ←/→, X/B or □/○. Check the count and total. Tap ↓, A or × to start.
+- **Tilt either stick up to shorten the gap or down to lengthen it**, even during a run. Tilt farther to adjust faster. Release to keep the value.
+- **Click either stick to stop** and return to **TEST**. To pause or resume, tap LB/RB or L1/R1.
+
 ## Mouse controls
 
-**TipPad 1.15.0** adds [**Mouse**](docs/en/guide.md#mouse-controls) to the full panel and **Mini**. No controller is required. Switching between mouse and controller returns you to **TEST**.
+Select [**Mouse**](docs/en/guide.md#mouse-controls) in the full panel or **Mini**. This tab ignores controller input. Switching between mouse and controller returns you to **TEST**.
 
 - In **TEST**, choose **Single tip** and click a reaction to preview its amount. In **LIVE**, this click can spend tokens immediately.
 - Choose **Pulse**, pick a reaction with a fixed duration and set the gap after each reaction. For a one-second reaction and a 0.2-second gap, TipPad aims to send every 1.2 seconds. Check the count and total before selecting **Start**. You can move the slider during a run.
