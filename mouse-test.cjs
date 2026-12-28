@@ -111,7 +111,95 @@ async function run(page) {
   await shot("mouse.png");
   await page.click("#pulseInfinite");
   await shot("infinite-ru.png");
+  await page.click("#batchToggle");
+  await shot("batch.png");
   await untouched();
+
+  const quick = async (options) => {
+    await load(options);
+    await page.click("#compact");
+    await pulse();
+    await page.click("#batchToggle");
+    assert.equal(await page.inputValue("#batchCount"), "30");
+    assert.match(await page.innerText("#pulseCost"), /30 × 2 = 60 tokens/);
+    assert(await gap.isHidden());
+    assert(await page.isHidden("#pulseCount"));
+    assert(await page.isHidden("#pulseInfinite"));
+  };
+  await quick({ delay: [450, 60, 120, 0] });
+  await shot("batch-en.png");
+  for (const n of ["", "1", "3.5", "101"]) {
+    await page.fill("#batchCount", n);
+    assert(await page.isDisabled("#startPulse"));
+  }
+  await page.fill("#batchCount", "100");
+  assert(await page.isEnabled("#startPulse"));
+  await page.fill("#batchCount", "4");
+  await page.click("#batchToggle");
+  assert.equal(await page.inputValue("#pulseCount"), "5");
+  assert.equal(await gap.inputValue(), "2");
+  await page.click("#batchToggle");
+  await arm();
+  await page.click("#startPulse");
+  assert.match(await page.innerText("#liveLimit"), /Quick batch.*4 × 2 = 8 tokens/);
+  await page.click("#cancelLive");
+  await untouched();
+  await page.click("#startPulse");
+  await page.click("#confirmLive");
+  await page.waitForFunction(() => window.sends.length === 1);
+  await page.hover("#freeze");
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  assert.equal((await sends()).length, 1, "pause must outlast the first receipt");
+  await page.mouse.up();
+  assert.equal(await page.innerText("#freeze"), "Resume");
+  await page.click("#freeze");
+  await page.waitForFunction(() => window.sends[3]?.updated);
+  await page.waitForSelector("#run", { state: "hidden" });
+  const receipts = await sends();
+  assert.deepEqual(
+    receipts.map((s) => [s.amount, s.reserved]),
+    [
+      [2, 2],
+      [2, 4],
+      [2, 6],
+      [2, 8],
+    ],
+  );
+  for (let i = 1; i < receipts.length; ++i)
+    assert(receipts[i].time >= receipts[i - 1].updated, "never overlap payments");
+  assert(receipts[3].time - receipts[1].time < 1700, "batch must skip effect timers");
+
+  await quick({ limit: 59 });
+  await arm();
+  await page.click("#startPulse");
+  assert.match(await page.innerText("#status"), /limit exceeded/i);
+  await untouched();
+  await quick({ limit: 0 });
+  await amount(50).click();
+  await arm();
+  await page.click("#startPulse");
+  await page.click("#confirmLive");
+  assert.match(await page.innerText("#status"), /Insufficient tokens/);
+  await untouched();
+
+  // An unrelated debit is not a receipt. Do not retry or continue the batch.
+  await quick({ delay: null });
+  await arm();
+  await page.click("#startPulse");
+  await page.click("#confirmLive");
+  await page.waitForFunction(() => window.sends.length === 1);
+  await page
+    .locator('[data-testid="header-token-balance"]')
+    .evaluate((e) => (e.textContent = "497 tokens"));
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert.match(await page.innerText("#status"), /Unexpected balance change/);
+  assert.equal((await sends()).length, 1);
+  assert.equal(await page.evaluate(() => GM_getValue("sessionSpend.v1")), 2);
+  assert.equal(await page.inputValue("textarea"), "");
+  console.log(
+    "Mouse quick batch counts, totals, confirmation, pause, pacing, balance and limits passed",
+  );
 
   await load();
   await amount(2).click();

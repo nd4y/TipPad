@@ -436,6 +436,73 @@ async function run(page) {
   assert.equal(await page.textContent("#mode"), "TEST");
   await page.evaluate(() => document.exitFullscreen());
   console.log("Hidden fullscreen direction confirmation passed");
+
+  // A held direction selects a batch on release. It must not also select
+  // the next effect or start sending. A short press still selects an effect.
+  const checkBatch = async (count) => {
+    assert.equal(await page.getAttribute("#batchToggle", "aria-pressed"), String(!!count));
+    if (count) {
+      assert.equal(await page.inputValue("#batchCount"), String(count));
+      assert.equal(await page.getAttribute("#pulseInfinite", "aria-pressed"), "false");
+    }
+    assert(await page.isHidden("#run"), "changing batch settings must not start a run");
+  };
+  await load(false);
+  await page.click("#padPulseTab");
+  await wait(260);
+  await buttons(15);
+  await wait(950);
+  await checkBatch(0);
+  await buttons();
+  await wait(260);
+  await checkBatch(30);
+  await press([15], 950);
+  await checkBatch(0);
+  await press([15]);
+  assert.match(await page.innerText("#pulseCost"), /\b75\b/);
+  await press([14]);
+  await press([15], 950);
+  await checkBatch(30);
+  await press([12]);
+  await checkBatch(50);
+  await press([13]);
+  await page.waitForSelector("#run");
+  await press([10]);
+  await page.waitForSelector("#run", { state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.drafts), []);
+  assert.deepEqual(await events(), []);
+  assert.equal(await page.evaluate(() => window.GM_getValue("sessionSpend.v1", 0)), 0);
+  await press([12], 950);
+  await infinite(true);
+  await checkBatch(0);
+
+  // The entire 60-token batch is below the room's 100-token threshold.
+  // Still require a separate confirmation, and leave room for an erroneous
+  // extra click so a session limit cannot hide an off-by-one error.
+  await load(true, 120, 100);
+  await page.click("#padPulseTab");
+  await wait(260);
+  await arm();
+  await press([1], 950);
+  await checkBatch(30);
+  await press([0]);
+  assert(await page.isHidden("#run"));
+  assert.match(await page.innerText("#status"), /\b60\b/);
+  await press([5]);
+  assert.deepEqual(await page.evaluate(() => window.drafts), []);
+  assert.deepEqual(await events(), []);
+  await press([5], 1150);
+  await page.waitForFunction(() => window.sends.length >= 30, undefined, { timeout: 16000 });
+  await page.waitForSelector("#run", { state: "hidden" });
+  await wait(500);
+  const batch = await events();
+  assert.deepEqual(
+    batch.map((e) => e.command),
+    Array(30).fill("/tip 2"),
+  );
+  assert.equal(await page.evaluate(() => window.GM_getValue("sessionSpend.v1")), 60);
+  assert.equal(await page.inputValue('textarea[data-testid="chat-input"]'), "");
+  console.log("Quick batch selection, manual stop, confirmation and 30 separate tips passed");
 }
 
 async function test() {

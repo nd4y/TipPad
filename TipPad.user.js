@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.18.0
+// @version      1.19.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Mouse and gamepad tips, adjustable pulses and sequences. Starts in test mode.
@@ -136,20 +136,24 @@
   const tokenCount = (amount) => amount + t(amount === 1 ? " token" : " tokens", " ток.");
   const tipCount = (count) => count + t(count === 1 ? " tip" : " tips", " шт.");
   const continuousCost = (amount) => "∞ · " + tokenCount(amount) + t(" per tip", " за шаг");
+  const batchCost = (price, n) =>
+    t("Quick batch", "Пакет") + " · " + n + " × " + price + " = " + tokenCount(price * n);
   const describe = (tip) =>
-    tip.infinite
-      ? continuousCost(tip.amount) +
-        (tip.live
-          ? (tip.remaining === null
-              ? t(" · No spending limit", " · Без лимита расходов")
-              : t(" · Remaining ", " · Осталось ") + tokenCount(tip.remaining)) +
-            (tip.quick
-              ? t(" · Switch freely up to ", " · Смена без подтверждения до ") +
-                tokenCount(tip.quick)
-              : "")
-          : "")
-      : (tip.steps ? t("Sequence ×", "Серия ×") + tip.steps.length + " · " : "") +
-        tokenCount(tip.amount);
+    tip.batch
+      ? batchCost(tip.rule.amount, tip.steps.length)
+      : tip.infinite
+        ? continuousCost(tip.amount) +
+          (tip.live
+            ? (tip.remaining === null
+                ? t(" · No spending limit", " · Без лимита расходов")
+                : t(" · Remaining ", " · Осталось ") + tokenCount(tip.remaining)) +
+              (tip.quick
+                ? t(" · Switch freely up to ", " · Смена без подтверждения до ") +
+                  tokenCount(tip.quick)
+                : "")
+            : "")
+        : (tip.steps ? t("Sequence ×", "Серия ×") + tip.steps.length + " · " : "") +
+          tokenCount(tip.amount);
   // An open-ended pulse resolves each step on demand. No future clicks are queued.
   const nextStep = (tip, done, selection) => (tip.infinite ? selection : tip.steps[done]);
   const durationText = (s) =>
@@ -238,7 +242,7 @@
         else if (now - (neutral ??= now) >= 120) phase = "ready";
         return;
       }
-      // Holding the count button only changes a setting on release.
+      // Holding a settings button only changes a setting on release.
       // Keep payment selection and confirmation deadlines unchanged.
       if (pending && !pending.onHold && now >= deadline)
         return reset(t("Timed out · cancelled", "Время вышло · отменено"));
@@ -302,8 +306,7 @@
       if (phase === "release") {
         if (down.some((i) => i !== button && i !== modifier)) return cancel();
         if (n) {
-          if (pending.onHold && now - since >= 800)
-            show(t("Release to toggle ∞", "Отпустите для переключения ∞"));
+          if (pending.onHold && now - since >= 800) show(pending.holdHint);
           if (!down.includes(button)) phase = "releaseMod";
           return;
         }
@@ -320,7 +323,10 @@
           return adjust();
         }
         warning = repeatWarning(pending);
-        if (!warning && (pending.infinite ? !pending.live : pending.amount <= profile.limit))
+        if (
+          !warning &&
+          (pending.infinite || pending.batch ? !pending.live : pending.amount <= profile.limit)
+        )
           return finish();
         since = now;
         deadline = now + 7000;
@@ -1321,7 +1327,7 @@
   }
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const prepareMs = 70;
-  async function sendChatTip(amount, guard, onAttempt, tuning) {
+  async function sendChatTip(amount, guard, onAttempt, tuning, defer) {
     if (!whole(amount, 999999)) throw Error(t("Invalid tip amount", "Недопустимая сумма чаевых"));
     guard();
     const { box, field, send, plain } = inspectChat();
@@ -1399,6 +1405,8 @@
       )
         throw Error(t("Chat input interrupted", "Ввод в чат прерван"));
       guard();
+      // A paused batch can discard a prepared draft, never a submitted tip.
+      if (defer?.()) return null;
       onAttempt();
       clicked = true;
       const clickedAt = performance.now();
@@ -1995,7 +2003,8 @@
         .mouse #panel>:is(#layouts,#grid,#patterns,#device,#singleHelp,#switchHelp,#seriesHelp,#panelHelp),
         .mouse #panel:has(#pulseTab[aria-pressed=true])>:is(#toyClock,#summary),
         .mouse #pauseHelp,.running #mousePane>:not(#pulseControls),
-        .running #pulseControls>:is(#pulseActions,#pulseCost){display:none}
+        .running #pulseControls>:is(#pulseActions,#pulseCost),
+        .running #mousePane:has(#batchToggle[aria-pressed=true]){display:none}
         .padPulse.running #panel>#toyClock:not([hidden]){display:none}
         #padPulseTab{width:100%;margin-top:7px;display:flex;align-items:center;justify-content:space-between;
           gap:6px;background:#232331;border-color:#444154;font-size:13px}
@@ -2006,9 +2015,9 @@
         #padStartHelp{font-size:13px;font-weight:650;color:#a2f5df;text-align:right;white-space:nowrap;flex:auto}
         #padGuide{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;
           font-size:13px;line-height:1.55;margin-bottom:7px;color:#d9d4e9}
-        .padPulse #pulseCount{width:42px;text-align:center;border:0;background:#343049;padding:4px;
+        .padPulse :is(#pulseCount,#batchCount){width:42px;text-align:center;border:0;background:#343049;padding:4px;
           appearance:textfield;font-weight:650;pointer-events:none}
-        .padPulse #pulseCount::-webkit-inner-spin-button{appearance:none}
+        .padPulse :is(#pulseCount,#batchCount)::-webkit-inner-spin-button{appearance:none}
         .padPulse #pauseHelp{color:#d5c9e6}
         .padPulse #mouseHint{color:#b4e7db}
         #mousePane{font-variant-numeric:tabular-nums;margin:10px 0}
@@ -2023,7 +2032,11 @@
         #mouseGrid b{font-size:17px;color:#90ecd2}
         #mouseGrid .ask b{color:#dfbaff}
         #mouseGrid small{display:block;margin-top:2px;font-size:12px;font-weight:500;line-height:1.35;color:#e3def3}
-        #mouseHint{font-size:12px}
+        #mouseHint{font-size:12px;flex:1;margin:0}
+        #pulseOptions{display:flex;align-items:center;gap:8px;margin-top:8px}
+        #batchToggle{font-size:13px;border-color:#785ba2;padding:6px 9px}
+        #batchToggle[aria-pressed=true]{color:#a2f5df;background:#153431;border-color:#65b5a2}
+        #batchShortcut{display:block;font-weight:500;font-size:12px;margin-top:2px}
         #pulseControls{padding:10px 11px 9px;border-radius:11px;background:#232132;margin:9px 0}
         #pulseControls .row{justify-content:space-between;flex-wrap:wrap}
         #gapValue{font-size:17px;font-weight:700;color:#a1efdb}
@@ -2034,8 +2047,8 @@
         #pulseInfo,#pulseCost{font-size:13px;margin:6px 0 0;color:#e4defa}
         #pulseCost{color:#a1efdb;font-weight:650}
         #pulseActions{margin-top:9px}
-        #countLabel{flex:none;white-space:nowrap}
-        #pulseCount{width:63px;margin-left:4px;padding:6px}
+        #countLabel,#batchLabel{flex:none;white-space:nowrap}
+        #pulseCount,#batchCount{width:63px;margin-left:4px;padding:6px}
         #pulseInfinite{flex:none;min-width:48px;font-size:23px;line-height:1;padding:5px 10px}
         #pulseInfinite[aria-pressed=true]{flex:1;color:#a2f5df;background:#153431;border-color:#65b5a2}
         #startPulse{flex:1;background:#5e389b;border-color:#9673c8}
@@ -2221,16 +2234,21 @@
               <button id="pulseTab" aria-pressed="false">${t("Pulse", "Пульсация")}</button>
             </div>
             <div id="mouseGrid"></div>
-            <p id="mouseHint"></p>
+            <div id="pulseOptions"><p id="mouseHint"></p>
+              <button id="batchToggle" aria-pressed="false" hidden>${t("Quick batch", "Пакет")}<small id="batchShortcut" hidden></small></button>
+            </div>
             <div id="pulseControls" hidden>
+              <div id="pulseTiming">
               <div class="row"><label for="gap">${t("Gap after effect", "Пауза после реакции")}</label>
                 <output id="gapValue" for="gap"></output></div>
               <input id="gap" type="range" min="1" max="10" step="1" value="2">
               <div class="row"><span id="gapScale"></span><label id="wideLabel"><input id="wideGap" type="checkbox"><span id="wideText"></span></label></div>
+              </div>
               <p id="pulseInfo"></p>
               <p id="pulseCost"></p>
               <div class="row" id="pulseActions">
                 <label id="countLabel">${t("Tips", "Чаевых")} <input id="pulseCount" type="number" min="2" max="100" step="1" value="5"></label>
+                <label id="batchLabel" hidden>${t("Tips", "Чаевых")} <input id="batchCount" type="number" min="2" max="100" step="1" value="30"></label>
                 <button id="pulseInfinite" aria-pressed="false" aria-label="${t("Continuous pulse", "Бесконечная пульсация")}" title="${t("Pulse until stopped or out of tokens", "До остановки или исчерпания лимита или баланса")}">∞</button>
                 <span id="padStartHelp" hidden></span>
                 <button id="startPulse">${t("Start", "Старт")}</button>
@@ -2250,7 +2268,7 @@
             <progress id="progress" aria-label="${t("Steps completed", "Выполнено шагов")}" max="1" value="0"></progress>
             <p id="remaining"></p>
             <div class="actions"><button id="freeze">${t("Pause", "Пауза")}</button><button id="halt">${t("Stop", "Стоп")}</button></div>
-            <p id="padStop" hidden>${t("Tilt ↑ for shorter gaps, ↓ for longer. Click either stick to stop.", "Стик ↑ - пауза короче, ↓ - длиннее. Нажмите любой стик для остановки.")}</p>
+            <p id="padStop" hidden><span id="tiltHelp">${t("Tilt ↑ for shorter gaps, ↓ for longer. ", "Стик ↑ - пауза короче, ↓ - длиннее. ")}</span>${t("Click either stick to stop.", "Нажмите любой стик для остановки.")}</p>
             <p id="pauseHelp"></p>
           </div>
           <div id="patterns" hidden></div>
@@ -2529,6 +2547,7 @@
       mouse = false,
       pulse = false,
       infinite = false,
+      batch = false,
       selected,
       mouseMenu,
       gapRatio = 0.2,
@@ -2686,6 +2705,7 @@
       $("padEffect").textContent = "← → / " + key[2] + " " + key[1] + t(" · Effect", " · Реакция");
       $("padCount").textContent =
         "↑ / " + key[3] + t(" · Count · 0.8 s → ∞", " · Число · 0,8 с → ∞");
+      $("batchShortcut").textContent = "→ / " + key[1] + t(" · 0.8 s", " · 0,8 с");
       $("panelHelp").textContent =
         (demo || name === starter
           ? ""
@@ -2743,6 +2763,7 @@
     function selectMode(next, withPulse = false) {
       if (!profile || busy || active) return;
       if (arming && !live) stop(t("Activation cancelled", "Включение отменено"));
+      if (!withPulse) batch = false;
       padPulse = withPulse;
       pulseChord.reset();
       stick.reset();
@@ -2751,8 +2772,12 @@
       $("mousePane").hidden = !mouse && !padPulse;
       $("mousePane").setAttribute("aria-labelledby", padPulse ? "padPulseTab" : "mouseTab");
       $("padGuide").hidden = $("padStartHelp").hidden = $("padStop").hidden = !padPulse;
-      count.readOnly = padPulse;
-      count.tabIndex = padPulse ? -1 : 0;
+      for (const field of [count, batchCount]) {
+        field.readOnly = padPulse;
+        field.tabIndex = padPulse ? -1 : 0;
+      }
+      if (padPulse && (!whole(batchCount.valueAsNumber, 100) || batchCount.valueAsNumber < 2))
+        batchCount.value = 30;
       if (padPulse && (!whole(count.valueAsNumber, 100) || count.valueAsNumber < 2))
         count.value = 5;
       mouseMenu = null;
@@ -2847,8 +2872,9 @@
         $("padPulseTab").setAttribute("aria-pressed", "false");
         $("mousePane").hidden = !mouse;
         $("padGuide").hidden = $("padStartHelp").hidden = $("padStop").hidden = true;
-        count.readOnly = false;
-        count.tabIndex = 0;
+        batch = false;
+        count.readOnly = batchCount.readOnly = false;
+        count.tabIndex = batchCount.tabIndex = 0;
         status(
           t(
             "No profile for this room. Open Toys or copy a profile.",
@@ -3047,6 +3073,7 @@
     function switchMouse(on) {
       if (busy || (arming && !live) || mouse === on) return;
       stop();
+      batch = false;
       mouse = on;
       if (!on) status(t("Test · controller mode", "Тест · управление геймпадом"));
       padKey = undefined;
@@ -3067,9 +3094,11 @@
           (!rules.length
             ? t("Open Toys to add a menu", "Добавьте меню в «Игрушках»")
             : pulse
-              ? selected && infinite
-                ? selected.label + " · " + continuousCost(selected.amount)
-                : t("Choose a timed effect", "Выберите реакцию с таймером")
+              ? selected && batch
+                ? selected.label + " · " + t("Quick batch", "Пакет")
+                : selected && infinite
+                  ? selected.label + " · " + continuousCost(selected.amount)
+                  : t("Choose a timed effect", "Выберите реакцию с таймером")
               : live
                 ? t("Click an amount to tip", "Нажмите сумму для отправки")
                 : t("Click an amount to preview", "Нажмите сумму для проверки")),
@@ -3083,13 +3112,16 @@
       click(tab, () => {
         if (!mouse || busy || (arming && !live) || pulse === next) return;
         pulse = next;
+        batch = false;
         mouseMenu = null;
         drawReactionButtons();
         mouseStatus();
       });
     const gap = $("gap"),
       wide = $("wideGap"),
-      count = $("pulseCount");
+      count = $("pulseCount"),
+      batchCount = $("batchCount");
+    const countField = () => (batch ? batchCount : count);
     const numeric = (n) => String(Number(n.toFixed(1))).replace(".", t(".", ","));
     const secondsText = (n) => numeric(n) + t(" s", " с");
     // All scheduling uses integer milliseconds. Scale the gap with a new
@@ -3097,8 +3129,34 @@
     function updatePulse() {
       const shown = (padPulse || (mouse && pulse)) && !!selected;
       $("pulseControls").hidden = !shown;
+      $("batchToggle").hidden = !shown;
+      $("batchShortcut").hidden = !padPulse;
+      $("batchToggle").setAttribute("aria-pressed", String(batch));
       if (!shown) return;
       const { amount, seconds } = selected;
+      $("pulseTiming").hidden = $("pulseInfinite").hidden = $("tiltHelp").hidden = batch;
+      $("pulseInfinite").setAttribute("aria-pressed", String(infinite));
+      $("countLabel").hidden = infinite || batch;
+      $("batchLabel").hidden = !batch;
+      const n = countField().valueAsNumber;
+      const valid = infinite || (whole(n, 100) && n >= 2);
+      $("startPulse").disabled = !valid;
+      const invalid = t("Choose 2-100 tips", "Выберите от 2 до 100 чаевых");
+      if (batch) {
+        $("pulseInfo").textContent = t(
+          "Each tip waits for the balance update only.",
+          "Следующие чаевые - после сверки баланса.",
+        );
+        $("pulseCost").textContent = valid
+          ? n +
+            " × " +
+            amount +
+            " = " +
+            tokenCount(amount * n) +
+            t(" · confirm", " · с подтверждением")
+          : invalid;
+        return;
+      }
       const fine = Math.min(60, seconds);
       // A long gap carried from a longer reaction must fit the slider.
       const extended = Math.max(Math.min(300, seconds * 5), carriedTicks / 10);
@@ -3106,10 +3164,6 @@
       gap.value = Math.max(1, Math.round(seconds * gapRatio * 10));
       const rest = gap.valueAsNumber / 10;
       const cycle = seconds + rest;
-      const n = count.valueAsNumber;
-      const valid = infinite || (whole(n, 100) && n >= 2);
-      $("pulseInfinite").setAttribute("aria-pressed", String(infinite));
-      $("countLabel").hidden = infinite;
       $("gapValue").textContent = secondsText(rest);
       gap.setAttribute("aria-valuetext", secondsText(rest));
       $("gapScale").textContent = numeric(0.1) + " - " + secondsText(Number(gap.max) / 10);
@@ -3133,8 +3187,7 @@
             " = " +
             tokenCount(amount * n) +
             (amount * n > (profile?.limit ?? 0) ? t(" · confirm", " · с подтверждением") : "")
-          : t("Choose 2-100 tips", "Выберите от 2 до 100 чаевых");
-      $("startPulse").disabled = !valid;
+          : invalid;
       if (active?.tip.pulse && active.sentAt !== undefined && !active.sending) {
         const previous = active.interval;
         active.interval = pulseInterval(active.lastSeconds);
@@ -3155,7 +3208,7 @@
       if (!wide.checked) gapRatio = Math.min(1, gapRatio);
       updatePulse();
     };
-    count.oninput = updatePulse;
+    count.oninput = batchCount.oninput = updatePulse;
     const noTimedEffect = t(
       "Choose a room with timed effects",
       "Нужны реакции с фиксированным временем",
@@ -3163,6 +3216,10 @@
     const gapText = () => t("Gap ", "Пауза ") + secondsText(gap.valueAsNumber / 10);
     function showPulse() {
       if (!selected) return status(noTimedEffect);
+      if (batch)
+        return status(
+          selected.label + " · " + batchCost(selected.amount, batchCount.valueAsNumber),
+        );
       status(
         selected.label +
           " · " +
@@ -3177,13 +3234,20 @@
           gapText(),
       );
     }
-    function toggleInfinite() {
+    function togglePulseMode(quick) {
       if (!selected || active || busy || machine?.pending || resolvePrompt) return;
-      infinite = !infinite;
-      updatePulse();
+      batch = quick && !batch;
+      infinite = !quick && !infinite;
+      mouseMenu = null;
+      drawReactionButtons();
       if (padPulse) showPulse();
       else if (mouse) mouseStatus();
     }
+    const toggleBatch = () => togglePulseMode(true);
+    const toggleInfinite = () => togglePulseMode(false);
+    $("batchToggle").onclick = (e) => {
+      if (trustedMouse(e)) toggleBatch();
+    };
     $("pulseInfinite").onclick = (e) => {
       if (trustedMouse(e)) toggleInfinite();
     };
@@ -3194,11 +3258,12 @@
     }
     click("padPulseTab", togglePadPulse);
     function pulsePlan(rule) {
-      const n = infinite ? 1 : count.valueAsNumber;
+      const n = infinite ? 1 : countField().valueAsNumber;
       if (!rule?.seconds || (!infinite && (!whole(n, 100) || n < 2))) return;
       return {
         label: rule.label,
         infinite,
+        batch,
         live,
         quick:
           infinite && rules.some((r) => r.seconds && r !== rule && r.amount <= profile?.limit)
@@ -3210,7 +3275,7 @@
         pulse: true,
         rule,
         menu: menuId,
-        interval: pulseInterval(),
+        interval: batch ? 0 : pulseInterval(),
       };
     }
     function selectEffect(rule) {
@@ -3229,18 +3294,23 @@
       updatePulse();
       if (active) return;
       if (padPulse) showPulse();
-      else if (mouse && infinite) mouseStatus();
+      else if (mouse && (infinite || batch)) mouseStatus();
     }
     function padAction(index) {
       if (!index) return pulsePlan(selected);
       return {
-        onHold: index === 3 ? toggleInfinite : null,
+        onHold: index === 3 ? toggleInfinite : index === 1 ? toggleBatch : null,
+        holdHint:
+          index === 3
+            ? t("Release to toggle ∞", "Отпустите для переключения ∞")
+            : t("Release to toggle quick batch", "Отпустите для переключения пакета"),
         adjust: () => {
           if (!selected) return status(noTimedEffect);
           if (index === 3) {
             if (infinite) return toggleInfinite();
-            const picks = [2, 5, 10, 20, 50, 100];
-            count.value = picks.find((n) => n > count.valueAsNumber) ?? picks[0];
+            const picks = batch ? [2, 5, 10, 20, 30, 50, 100] : [2, 5, 10, 20, 50, 100];
+            const field = countField();
+            field.value = picks.find((n) => n > field.valueAsNumber) ?? picks[0];
             updatePulse();
             showPulse();
             return;
@@ -3254,7 +3324,7 @@
     // Read each axis once per animation frame. The independent pre-send
     // guards also poll buttons, but must never advance the adjustment.
     function tuneStick(now, pad) {
-      if (!selected || pressedButtons(pad.buttons).length) return stick.reset();
+      if (batch || !selected || pressedButtons(pad.buttons).length) return stick.reset();
       const ticks = stick.step(now, pad.axes, selected.seconds);
       if (!ticks) return;
       const limit = Math.max(Math.min(300, selected.seconds * 5) * 10, carriedTicks);
@@ -3326,20 +3396,25 @@
                 "Pulse needs an effect with a fixed duration.",
                 "Для пульсации нужна фиксированная длительность.",
               )
-            : padPulse
+            : batch
               ? t(
-                  "Either stick · ↑ shorter gap · ↓ longer gap",
-                  "Любой стик · ↑ пауза короче · ↓ длиннее",
+                  "No effect delay. Confirm the full batch before sending.",
+                  "Без ожидания реакции. Подтвердите всю сумму перед отправкой.",
                 )
-              : pulse
+              : padPulse
                 ? t(
-                    "Estimated timing · network and queue can shift the gap.",
-                    "Пауза расчётная. На неё влияют сеть и очередь.",
+                    "Either stick · ↑ shorter gap · ↓ longer gap",
+                    "Любой стик · ↑ пауза короче · ↓ длиннее",
                   )
-                : t(
-                    "One click per tip · check the amount first.",
-                    "Один клик - одни чаевые. Проверьте сумму.",
-                  );
+                : pulse
+                  ? t(
+                      "Estimated timing · network and queue can shift the gap.",
+                      "Пауза расчётная. На неё влияют сеть и очередь.",
+                    )
+                  : t(
+                      "One click per tip · check the amount first.",
+                      "Один клик - одни чаевые. Проверьте сумму.",
+                    );
       updatePulse();
     }
     function trustedMouse(event) {
@@ -3376,13 +3451,18 @@
         checkBudget(tip.amount);
         if (pulse) checkAutoTip();
         const warning = repeatWarning(tip);
-        const needsConfirmation = !!(tip.infinite || warning || tip.amount > profile.limit);
+        const needsConfirmation = !!(
+          tip.batch ||
+          tip.infinite ||
+          warning ||
+          tip.amount > profile.limit
+        );
         if (needsConfirmation) {
           const details =
             warning +
             label +
             " · " +
-            (tip.infinite
+            (tip.infinite || tip.batch
               ? describe(tip)
               : (pulse ? amount + " × " + tip.steps.length + " = " : "") + tokenCount(tip.amount)) +
             (pulse ? " · " + $("pulseInfo").textContent : "");
@@ -4746,17 +4826,19 @@
             "TipPad отправляет /tip в общий чат. В полном экране геймпад работает и при скрытой панели.",
           );
       $("liveWarning").textContent +=
-        infinite && (padPulse || (mouse && pulse))
-          ? prefsControl.limit
-            ? t(
-                " ∞ repeats until you stop or the session limit or balance runs out.",
-                " ∞ работает до остановки, исчерпания лимита сеанса или баланса.",
-              )
-            : t(
-                " ∞ can spend your entire balance unless you stop it.",
-                " Без лимита ∞ может израсходовать весь баланс.",
-              )
-          : t(" The threshold applies to the full sequence.", " Порог действует на всю серию.");
+        batch && (padPulse || (mouse && pulse))
+          ? t(" Quick batches always require confirmation.", " Пакет всегда требует подтверждения.")
+          : infinite && (padPulse || (mouse && pulse))
+            ? prefsControl.limit
+              ? t(
+                  " ∞ repeats until you stop or the session limit or balance runs out.",
+                  " ∞ работает до остановки, исчерпания лимита сеанса или баланса.",
+                )
+              : t(
+                  " ∞ can spend your entire balance unless you stop it.",
+                  " Без лимита ∞ может израсходовать весь баланс.",
+                )
+            : t(" The threshold applies to the full sequence.", " Порог действует на всю серию.");
       $("liveExit").textContent = mouse
         ? t(
             "Press Esc or switch tabs to turn off live tips.",
@@ -4882,10 +4964,11 @@
     function pauseSeries() {
       const run = active;
       if (!run) return;
-      if (run.sending) return stop(t("Step cancelled before sending", "Шаг отменён до отправки"));
+      if (run.sending && !run.tip.batch)
+        return stop(t("Step cancelled before sending", "Шаг отменён до отправки"));
       const now = performance.now();
       if (run.paused) {
-        run.due = now + Math.max(500, run.left);
+        run.due = run.tip.batch ? now : now + Math.max(500, run.left);
         run.paused = false;
       } else {
         run.paused = true;
@@ -4894,7 +4977,24 @@
       $("freeze").textContent = run.paused ? t("Resume", "Продолжить") : t("Pause", "Пауза");
       if (run.awaiting && !run.change) status(receiptStatus(run));
     }
-    click("freeze", pauseSeries);
+    // Pause on press so holding the pointer cannot send more tips. The
+    // matching click must not resume, even after a slow balance update.
+    const freeze = $("freeze");
+    let resumeRun;
+    freeze.onpointerdown = (e) => {
+      if (!e.isTrusted || e.button !== 0 || !active?.tip.batch) return;
+      resumeRun = active.paused ? active : null;
+      if (!active.paused) pauseSeries();
+    };
+    freeze.onkeydown = (e) => {
+      if (e.repeat) e.preventDefault();
+    };
+    freeze.onclick = (e) => {
+      if (!e.isTrusted || disposed || room() !== name || e.detail > 1) return;
+      if (active?.tip.batch && e.detail && (resumeRun !== active || !active.paused)) return;
+      resumeRun = null;
+      pauseSeries();
+    };
     const halt = () => {
       if (active) stop(t("Sequence stopped", "Серия остановлена"));
     };
@@ -5125,11 +5225,11 @@
           (tip.infinite ? (run.awaiting ? run.lastLabel : selected.label) : tip.label);
         status(
           (run.real ? "" : t("Test · ", "Тест · ")) +
-            (tip.infinite && !change ? "∞ · " : "") +
+            (tip.batch ? t("Quick batch · ", "Пакет · ") : tip.infinite && !change ? "∞ · " : "") +
             label +
             " · " +
             text +
-            (padPulse ? " · " + gapText() : ""),
+            (padPulse && !tip.batch ? " · " + gapText() : ""),
         );
         const summary =
           t("Steps ", "Шагов ") +
@@ -5196,7 +5296,7 @@
               throw Error(t("Balance changed", "Баланс изменился"));
           };
           run.sending = true;
-          $("freeze").disabled = true;
+          $("freeze").disabled = !tip.batch;
           showRun(t("Step ", "Шаг ") + (run.done + 1) + " · " + tokenCount(step.amount));
           if (run.real) {
             run.sentAt = await sendChatTip(
@@ -5206,19 +5306,40 @@
                 run.record = accountAttempt(step.amount);
                 run.awaiting = true;
               },
-              tip.pulse
-                ? [gap, wide, $("wideLabel"), $("wideText"), ...(tip.infinite ? switchButtons : [])]
-                : null,
+              tip.batch
+                ? [$("freeze")]
+                : tip.pulse
+                  ? [
+                      gap,
+                      wide,
+                      $("wideLabel"),
+                      $("wideText"),
+                      ...(tip.infinite ? switchButtons : []),
+                    ]
+                  : null,
+              tip.batch ? () => run.paused || run.held !== null : null,
             );
             guard();
+            if (run.sentAt === null) {
+              run.sending = false;
+              continue;
+            }
           } else run.sentAt = performance.now();
           estimate(step.amount, run.real);
-          if (tip.pulse) {
+          if (tip.pulse && !tip.batch) {
             const sent = tip.infinite ? step : tip.rule;
             run.lastSeconds = sent.seconds;
             run.lastLabel = sent.label;
           }
-          run.interval = tip.pulse ? pulseInterval(run.lastSeconds) : step.wait * 1000;
+          // A real batch is paced by the exact debit below. Test mode has
+          // no receipts, so yield between simulated steps for Pause and Stop.
+          run.interval = tip.batch
+            ? run.real
+              ? 0
+              : 100
+            : tip.pulse
+              ? pulseInterval(run.lastSeconds)
+              : step.wait * 1000;
           run.due = run.sentAt + run.interval;
           run.sending = false;
           $("freeze").disabled = false;
@@ -5266,8 +5387,9 @@
           tip.menu !== menuId ||
           tip.live !== live ||
           tip.infinite !== infinite ||
-          (!tip.infinite && tip.steps.length !== count.valueAsNumber) ||
-          tip.interval !== pulseInterval())
+          tip.batch !== batch ||
+          (!tip.infinite && tip.steps.length !== countField().valueAsNumber) ||
+          (!tip.batch && tip.interval !== pulseInterval()))
       )
         return stop(
           t("Pulse changed · check the settings", "Пульсация изменилась · проверьте настройки"),
@@ -5279,7 +5401,7 @@
           if (
             held === null &&
             !confirmed &&
-            (tip.infinite || tip.amount > profile.limit || repeatWarning(tip))
+            (tip.batch || tip.infinite || tip.amount > profile.limit || repeatWarning(tip))
           )
             return stop(t("Check the previous attempt", "Проверьте предыдущую попытку"));
         } catch (e) {
