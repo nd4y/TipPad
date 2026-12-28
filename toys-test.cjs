@@ -158,8 +158,8 @@ function addRangeWidget({ room = "sample_room", updated = false } = {}) {
 
 // VibeMate 1.6.2 puts this section beside its hidden tip widget. The pause
 // image is part of the Stop button even when the series is running.
-function addFloating() {
-  const root = document.querySelector("lvs-content-ui").shadowRoot;
+function addFloating(index = 0) {
+  const root = document.querySelectorAll("lvs-content-ui")[index].shadowRoot;
   const card = document.createElement("section");
   card.className = "auto-tip-floating";
   card.innerHTML =
@@ -190,6 +190,7 @@ async function run(page) {
       : route.abort(),
   );
   const rules = page.locator("#toyRules .toyRule");
+  const mode = (text) => page.locator("#mode").filter({ hasText: text }).waitFor();
   async function load({
     language = "en",
     saved = profile,
@@ -214,8 +215,9 @@ async function run(page) {
       widgetClicks: window.widgetClicks,
       draft: document.querySelector('[data-testid="chat-input"]').value,
       total: GM_getValue("sessionSpend.v1", 0),
+      attempts: GM_getValue("attempts.v1", []),
     }));
-    assert.deepEqual(result, { events: [], widgetClicks: 0, draft: "", total: 0 });
+    assert.deepEqual(result, { events: [], widgetClicks: 0, draft: "", total: 0, attempts: [] });
   }
   const saved = () =>
     page.evaluate(() => new Map(GM_getValue("roomProfiles.v1", [])).get("sample_room"));
@@ -282,8 +284,10 @@ async function run(page) {
     assert.equal(await page.inputValue("#name"), "sample_room");
     assert.equal(await page.inputValue("#limit"), String(limit));
     const numbers = await page
-      .locator("#entries input[type=number]")
-      .evaluateAll((els) => els.map((el) => el.valueAsNumber));
+      .locator("#entries .entry")
+      .evaluateAll((rows) =>
+        rows.map((row) => row.querySelector("input[type=number]").valueAsNumber),
+      );
     assert.deepEqual(
       numbers,
       slots.map(([n]) => n),
@@ -309,6 +313,22 @@ async function run(page) {
   assert.match(await rules.nth(1).innerText(), /\bB\b/);
   assert.match(await rules.nth(2).innerText(), /[–—-]/);
   await shot("toys-en");
+
+  // Changing tabs while A is down must cancel the live selection before release.
+  await page.click("#padTab");
+  await enableLive();
+  await page.waitForTimeout(280);
+  await page.evaluate(() => (window.button = 0));
+  await page
+    .locator("#status")
+    .filter({ hasText: /2 tokens.*release the buttons/i })
+    .waitFor();
+  await page.click("#toysTab");
+  await mode("TEST");
+  await page.evaluate(() => (window.button = null));
+  await page.waitForSelector("#toys");
+  await page.waitForFunction(() => !GM_getValue("sessionOwner.v1"));
+  await noTips();
 
   // A practice tap must only start the estimate for the matching amount.
   await page.waitForTimeout(300);
@@ -587,16 +607,51 @@ async function run(page) {
   await rules.nth(5).waitFor();
   assert.match(await page.innerText("#toyState"), /Lush3/);
   assert.match(await page.innerText("#toyState"), /Domi2/);
+
+  // Change the widget in the same click as Save, before a second stable sample.
+  // The cached menu still says 500. It must not turn into a manual binding.
+  await page.click("#toyCreate");
+  await page.locator("#save").evaluate((button) => {
+    button.addEventListener(
+      "click",
+      () => {
+        const root = document.querySelector("lvs-content-ui").shadowRoot;
+        root.querySelectorAll(".tip-widget__rule-main")[5].textContent = "510";
+      },
+      { capture: true, once: true },
+    );
+  });
+  await page.click("#save");
   await page
-    .locator("lvs-content-ui .tip-widget__rule-main")
-    .nth(5)
-    .evaluate((el) => (el.textContent = "510"));
+    .locator("#error")
+    .filter({ hasText: /Menu changed/i })
+    .waitFor();
+  assert(await page.isVisible("#editor"));
+  assert.equal(await page.evaluate(() => window.profileWrites), 0);
+  assert.equal(await saved(), undefined);
+  await page.click("#back");
+  if (await page.isHidden("#toys")) await page.click("#toysTab");
   await rules.nth(5).filter({ hasText: /510/ }).waitFor();
-  await page.click("#singleTab");
+  await page.click("#padTab");
   await checkAuto("en", 510);
+
+  // A malformed widget is different from a closed one. Keep the last good
+  // profile but disarm live gamepad tips as soon as all rows become unreadable.
+  await enableLive();
+  await page.locator("lvs-content-ui .tip-widget__rule-sub").evaluateAll((rows) => {
+    for (const row of rows) row.remove();
+  });
+  await mode("TEST");
+  await page.waitForFunction(() => !GM_getValue("sessionOwner.v1"));
+  await noTips();
   await page.locator("lvs-content-ui").evaluate((el) => el.remove());
   await page.waitForTimeout(1150);
   await checkAuto("en", 510);
+  await enableLive();
+  await page.click("#arm");
+  await mode("TEST");
+  await page.waitForFunction(() => !GM_getValue("sessionOwner.v1"));
+  await noTips();
 
   // A full reload restores only the userscript store, without injecting a widget.
   await load({ ...emptyRoom, reload: true });
@@ -645,7 +700,7 @@ async function run(page) {
   await page.evaluate(addHiddenWidget, "sample_room");
   await page.click("#toysTab");
   await rules.nth(5).filter({ hasText: /500/ }).waitFor();
-  await page.click("#singleTab");
+  await page.click("#padTab");
   assert(await page.isHidden("#autoProfile"));
   assert.deepEqual(await page.locator("#grid span.free").allTextContents(), ["2", "15"]);
   assert.equal(await page.locator("#grid span.off").count(), 10);
@@ -674,7 +729,7 @@ async function run(page) {
   await page.locator("lvs-content-ui .tip-widget__room-empty").evaluate((el) => el.remove());
   await page.waitForSelector("#autoProfile");
   assert.doesNotMatch(await page.innerText("#toyState"), /Checking toys/);
-  await page.click("#singleTab");
+  await page.click("#padTab");
   await page.click("#settings");
   assert.equal(await page.inputValue("#list"), "sample_room");
   assert.equal(
@@ -689,7 +744,6 @@ async function run(page) {
   await noTips();
 
   // The automatic threshold is inclusive and independent of manual room limits.
-  const mode = (text) => page.locator("#mode").filter({ hasText: text }).waitFor();
   async function setAutoLimit(before, value) {
     await page.click("#view");
     assert.equal(await page.inputValue("#autoLimit"), String(before));
@@ -749,7 +803,14 @@ async function run(page) {
   await checkAttempts(["/tip 15"], 15);
   await page.keyboard.press("Escape");
   await mode("TEST");
+  await page.click("#toysTab");
   await setAutoLimit(15, 16);
+  assert(await page.isVisible("#toys"));
+  await page.evaluate(() => GM_setValue("autoLimit.v1", 15));
+  await page.locator("#grid .ask").filter({ hasText: /^16$/ }).waitFor({ state: "attached" });
+  assert(await page.isVisible("#toys"));
+  await setAutoLimit(15, 16);
+  await page.click("#padTab");
   assert.deepEqual(await page.locator("#grid span.free").allTextContents(), ["1", "15", "16"]);
   assert.equal(await saved(), undefined);
 
@@ -848,32 +909,108 @@ async function run(page) {
     await page.click("#confirmLive");
     await mode("LIVE");
   }
+  async function twoWidgets() {
+    // Both roots coexist in the current room. Only the second has a running plan.
+    await page.evaluate(addRangeWidget);
+    await page.evaluate(addRangeWidget, { room: "SAMPLE_ROOM" });
+    await page.evaluate(addFloating, 1);
+    await warning.waitFor();
+  }
+  const pendingAmounts = () =>
+    page.evaluate(() => GM_getValue("attempts.v1", []).map(([room, amount]) => [room, amount]));
+  // A conflicting second widget must not keep an old automatic grid live.
+  await load(emptyRoom);
+  await page.evaluate(addRangeWidget);
+  await page.waitForSelector("#autoProfile");
+  await enableLive();
+  await page.evaluate(addRangeWidget, { updated: true });
+  await mode("TEST");
+  await page
+    .locator("#toyWarning")
+    .filter({ hasText: /incomplete/i })
+    .waitFor();
+  await noTips();
+
+  // Deleting a manual override and its cached profile is a single operation.
+  // A silently dropped second write must retain the prior data in both keys.
   await load(manualRoom);
   await page.evaluate(addRangeWidget);
-  await page.evaluate(addFloating);
-  await warning.waitFor();
+  await page.waitForFunction(() => GM_getValue("vibeRooms.v1", []).length === 1);
+  await page.click("#settings");
+  const previous = await page.evaluate(() => {
+    const write = window.GM_setValue;
+    window.GM_setValue = (k, v) => {
+      if (k !== "roomProfiles.v1") write(k, v);
+    };
+    return GM_getValue("vibeRooms.v1");
+  });
+  page.once("dialog", (d) => d.accept());
+  await page.click("#remove");
+  await page
+    .locator("#error")
+    .filter({ hasText: /restored/i })
+    .waitFor();
+  assert.deepEqual(await saved(), profile);
+  assert.deepEqual(await page.evaluate(() => GM_getValue("vibeRooms.v1")), previous);
+  await noTips();
+
+  // Matching a pasted price and time is insufficient if the effect differs.
+  await load(manualRoom);
+  await page.evaluate(addRangeWidget);
+  async function paste(label) {
+    await page.click("#toysTab");
+    await page.click("#toyPaste summary");
+    await page.fill("#toyText", "100 | " + label + " | 15 s");
+    await page.click("#toyRead");
+    await page.click("#mouseTab");
+    await page.click("#arm");
+  }
+  await paste("Wave");
+  assert(await page.isHidden("#livePrompt"));
+  assert.match(await page.innerText("#status"), /check the toy/i);
+  await paste("Low"); // The widget calls it Gentle.
+  await page.waitForSelector("#livePrompt");
+  await page.click("#cancelLive");
+  await noTips();
+
+  await load(manualRoom);
+  await twoWidgets();
   await tap(0, /Test.*no charge/s);
   await noTips();
   await enableLive();
   await tap(0, /Sent \/tip to chat/);
   await checkAttempts(["/tip 2"], 2);
+  assert.deepEqual(await pendingAmounts(), [["sample_room", 2]]);
   // A competing sender could have caused the exact same balance delta.
   await page.waitForTimeout(850);
   await tap(0, /Unconfirmed 2 tokens/);
   await checkAttempts(["/tip 2"], 2);
+  assert.deepEqual(await pendingAmounts(), [["sample_room", 2]]);
   await page.keyboard.press("Escape");
   await mode("TEST");
 
   // A new live sequence is blocked before the first chat command.
   await load(manualRoom);
+  await twoWidgets();
+  await enableLive();
+  await page.click("#seriesTab");
+  await mode("LIVE");
+  await tap(0);
+  await mode("TEST");
+  await page.waitForFunction(() => !GM_getValue("sessionOwner.v1"));
+  assert(await page.isHidden("#run"));
+  await noTips();
+
+  // A floating plan may still be visible while the menu itself is unmounted.
+  await load(manualRoom);
   await page.evaluate(addRangeWidget);
   await page.evaluate(addFloating);
+  await page.locator("lvs-content-ui .tip-widget").evaluate((el) => el.remove());
   await warning.waitFor();
   await enableLive();
   await page.click("#seriesTab");
   await tap(0);
   await mode("TEST");
-  assert(await page.isHidden("#run"));
   await noTips();
 
   // A different room's card is irrelevant. A matching one arriving between
@@ -886,13 +1023,16 @@ async function run(page) {
   await tap(0, /Keep me.*3 tokens in/s);
   assert(await warning.isHidden());
   await checkAttempts(["/tip 2"], 2);
-  await page.locator("lvs-content-ui").evaluate((el) => el.remove());
+  assert.deepEqual(await pendingAmounts(), []);
+  // Do not remove the other room's root. The current room is the second root.
   await page.evaluate(addRangeWidget);
-  await page.evaluate(addFloating);
+  await page.evaluate(addFloating, 1);
   await mode("TEST");
+  await page.waitForFunction(() => !GM_getValue("sessionOwner.v1"));
   await warning.waitFor();
   assert(await page.isHidden("#run"));
   await checkAttempts(["/tip 2"], 2);
+  assert.deepEqual(await pendingAmounts(), []);
   assert.deepEqual(await saved(), profile);
 }
 

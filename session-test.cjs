@@ -13,6 +13,7 @@ function fixture() {
   window.GM_setValue = (key, value) => {
     if (window.failSpend && key === "sessionSpend.v1") {
       window.writeFailed = true;
+      if (window.failSpend === "silent") return;
       throw Error("storage fault");
     }
     localStorage.setItem(key, JSON.stringify(value));
@@ -242,19 +243,26 @@ async function test() {
     await showing(b, "#mode", "ТЕСТ");
     assert(await b.isHidden("#livePrompt"));
     assert.deepEqual(await writes(b), []);
-    await b.evaluate(() => (window.failSpend = true));
-    await arm(b);
-    await tap(b);
-    await b.waitForFunction(() => window.writeFailed);
-    await showing(b, "#mode", "ТЕСТ");
-    assert.deepEqual(await sent(b), []);
-    assert.equal(await b.inputValue('[data-testid="chat-input"]'), "");
-    assert.equal(await spent(b), 0);
-    assert(
-      !(await b.evaluate(() =>
-        GM_getValue("attempts.v1", []).some((r) => r[2] > Date.now() - 60000),
-      )),
-    );
+    for (const failure of ["throw", "silent"]) {
+      const storedBefore = await b.evaluate((failure) => {
+        window.writeFailed = false;
+        window.failSpend = failure;
+        return GM_getValue("attempts.v1", []);
+      }, failure);
+      await arm(b);
+      await tap(b);
+      await b.waitForFunction(() => window.writeFailed);
+      await showing(b, "#mode", "ТЕСТ");
+      assert.deepEqual(await sent(b), []);
+      assert.equal(await b.inputValue('[data-testid="chat-input"]'), "");
+      assert.equal(await spent(b), 0);
+      assert.deepEqual(await b.evaluate(() => GM_getValue("attempts.v1", [])), storedBefore);
+      assert(
+        !(await b.evaluate(() =>
+          GM_getValue("attempts.v1", []).some((r) => r[2] > Date.now() - 60000),
+        )),
+      );
+    }
     await load(b);
     await b.evaluate(() => {
       const now = Date.now;

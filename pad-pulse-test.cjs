@@ -266,7 +266,7 @@ async function run(page) {
   await page.fill("#pulseCount", "");
   await press([7, 11], 980);
   assert.equal(await page.getAttribute("#padPulseTab", "aria-pressed"), "false");
-  await page.click("#singleTab");
+  await page.click("#padTab");
   await page.click("#padPulseTab");
   assert.equal(await page.inputValue("#pulseCount"), "5");
   await wait(250);

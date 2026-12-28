@@ -124,7 +124,8 @@ async function run(page) {
     assert.match(await page.innerText("#pulseCost"), /30 × 2 = 60 tokens/);
     assert(await gap.isHidden());
     assert(await page.isHidden("#pulseCount"));
-    assert(await page.isHidden("#pulseInfinite"));
+    assert(await page.isVisible("#pulseInfinite"));
+    assert.equal(await page.getAttribute("#pulseInfinite", "aria-pressed"), "false");
   };
   await quick({ delay: [450, 60, 120, 0] });
   await shot("batch-en.png");
@@ -182,6 +183,31 @@ async function run(page) {
   await page.click("#confirmLive");
   assert.match(await page.innerText("#status"), /Insufficient tokens/);
   await untouched();
+
+  // The single tip's delayed debit must not count as a receipt for a new batch.
+  await load({ delay: [3000, 10000, 10000] });
+  await arm();
+  await amount(2).click();
+  await page.waitForFunction(() => window.sends.length === 1);
+  await page.waitForTimeout(900); // Past the single-tip cooldown, before its receipt.
+  await pulse();
+  await page.click("#batchToggle");
+  await page.fill("#batchCount", "2");
+  assert.equal(await page.innerText("#mode"), "LIVE");
+  await page.click("#startPulse");
+  if (await page.isVisible("#livePrompt")) await page.click("#confirmLive");
+  assert.equal((await sends())[0].updated, undefined);
+  const batchStatus = await page.innerText("#status");
+  await page.waitForFunction(() => window.sends[0].updated);
+  await page.waitForTimeout(250); // Allow a balance poll and chat preparation.
+  assert(await page.isHidden("#run"));
+  assert.deepEqual(
+    (await sends()).map((s) => [s.amount, s.reserved]),
+    [[2, 2]],
+  );
+  assert.equal(await page.evaluate(() => GM_getValue("sessionSpend.v1")), 2);
+  assert.equal(await page.inputValue("textarea"), "");
+  assert.match(batchStatus, /balance|unconfirmed/i);
 
   // An unrelated debit is not a receipt. Do not retry or continue the batch.
   await quick({ delay: null });
@@ -457,7 +483,7 @@ async function run(page) {
 
   await load();
   await arm();
-  await page.click("#singleTab");
+  await page.click("#padTab");
   await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
   assert(await page.isHidden("#mousePane"));
   await untouched();
@@ -513,6 +539,19 @@ async function run(page) {
     await page.click("#startPulse");
     await page.waitForFunction(() => window.sends.length === 1);
   }
+  // A hidden but present menu is usable. Unmounting it mid-run needs
+  // explicit re-activation from the cached prices, even before the next poll.
+  await widgetRoom();
+  await page.locator("lvs-content-ui").evaluate((el) => el.remove());
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  await page.waitForTimeout(1400);
+  assert.equal((await sends()).length, 1);
+  await page.waitForSelector("#autoProfile.cached");
+  await arm();
+  await page.click("#arm");
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert.equal((await sends()).length, 1);
+
   await widgetRoom();
   await page.evaluate(() => {
     const widget = document.querySelector("lvs-content-ui").shadowRoot.querySelector(".tip-widget");

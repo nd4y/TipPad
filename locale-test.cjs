@@ -126,6 +126,7 @@ async function run(page) {
   await page.click("#settings");
   await page.click("#copy");
   await checkEnglish(page);
+  await page.locator("#entries .duration").first().fill("3");
   await page.click("#save");
   await page.click("#session");
   await page.fill("#sessionLimit", "300");
@@ -187,11 +188,20 @@ async function run(page) {
   await page.click("#settings");
   const label = "Мой пример · Test";
   const firstLabel = page.locator(".entry input[maxlength]").first();
+  const firstTime = page.locator("#entries .duration").first();
+  const firstPrice = page.locator("#entries input[type=number]").first();
+  const initialTime = await firstTime.inputValue();
+  assert(+initialTime > 0);
   await firstLabel.fill(label);
+  assert.equal(await firstTime.inputValue(), initialTime);
   await page.click("#save");
   await page.click("#transfer");
   const russian = await download();
   assert.equal(yaml.parse(russian).language, "ru");
+  assert.equal(
+    yaml.parse(russian).profiles.find((p) => p.room === "sample_room").slots[0].seconds,
+    +initialTime,
+  );
   await page.click("#closeYaml");
   await page.click("#view");
   await language("en");
@@ -199,6 +209,25 @@ async function run(page) {
   assert.equal(await page.innerText("#mode"), "TEST");
   await page.click("#settings");
   assert.equal(await firstLabel.inputValue(), label, "preserve user text across languages");
+  assert.equal(await firstTime.inputValue(), initialTime, "keep duration after renaming");
+  const originalPrice = await firstPrice.inputValue();
+  await firstTime.fill("7");
+  await firstPrice.fill("");
+  await firstPrice.fill("0" + originalPrice);
+  assert.equal(
+    await firstTime.inputValue(),
+    "7",
+    "retyping the same price keeps an edited duration",
+  );
+  await firstPrice.fill("17");
+  assert.equal(await firstTime.inputValue(), "0", "never assume a new amount has the old duration");
+  await firstTime.fill("86401");
+  await page.click("#save");
+  assert(await page.isVisible("#error"));
+  await firstTime.fill("4");
+  await page.click("#save");
+  await page.click("#settings");
+  assert.equal(await firstTime.inputValue(), "4");
   await page.click("#back");
 
   await page.click("#transfer");
