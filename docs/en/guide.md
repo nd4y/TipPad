@@ -2,6 +2,8 @@
 
 [Русский](../ru/guide.md) · [Quick start](../../README.md)
 
+In **TipPad 1.20.0**, choose **Gamepad**, **Mouse** or **Toys** at the top. The next row shows the modes for your input method. Changing input methods or opening **Toys** returns you to **TEST**. For shortcuts, open **Controls and safety** in the full panel. Set your spending limit in [**Session**](#session-limit).
+
 ## Interface language
 
 TipPad defaults to English regardless of your browser language. To switch to Russian, open **Panel settings** using the sliders in the header, then select **Language** → **Русский**. To switch back, open **Настройки панели** and select **Язык** → **English**.
@@ -10,17 +12,21 @@ The change takes effect immediately. Violentmonkey saves it for all rooms. In th
 
 ## Updates
 
-[Stable](https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js) is the default and follows `main`. [Beta](https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js) follows `develop` and may contain experimental changes. Violentmonkey periodically checks GitHub for a newer version on that channel. Keep automatic checks enabled globally and for TipPad. Clear custom update and download URLs in the extension if they override the script's addresses.
+Use [Stable](https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js) for regular use. Violentmonkey checks the selected channel when automatic updates are enabled globally and for TipPad. Clear any custom update or download URLs that override the script's settings.
+
+**Use Beta only in test mode.** The current Beta is an older version that uses the tip form and lacks newer safeguards such as the session limit. Stable hides the Beta link behind a warning.
 
 1. Stop any sequence and press Esc in all room tabs. In the full panel, **Updates** shows the running version and channel. The offline demo has no update controls.
-2. Open the link to the other channel there or use a link above. Confirm replacement in Violentmonkey, including when returning to an older Stable. A normal update check only installs newer versions.
+2. To switch channels, use the link in **Updates**. For Beta, read the warning and check **Show Beta link** first. Confirm replacement in Violentmonkey. Automatic checks install only newer versions.
 3. Keep the existing script installed so the same profile and button settings remain available. Reload all room tabs and check **TEST**, the version, the recipient and the amounts. To check for new versions now, use the update command in Violentmonkey.
 
 ## Pulse with a controller
 
-TipPad lets you control the whole run with either hand. You need a room profile and at least one reaction with a fixed duration. Start in **TEST**. If **Mouse** is open, switch to **Single tips** or **Sequences** first.
+Select **Gamepad** in **TEST**. You can control a run with either hand. You need a room profile and at least one reaction with a fixed duration.
 
 Select **Pulse** or use one of the combinations below. Squeeze the trigger fully and click the stick on the same side. Hold both for **0.8 seconds** and release them. Check that **Pulse** is active before you press a direction or face button. Repeat the gesture while idle to return to **Single tips**.
+
+Choose **Fixed count** for timed tips with a set count, [**∞ Continuous**](#pulse-without-a-tip-count) to keep going until stopped or out of funds, or [**Quick batch**](#quick-batch) to skip the wait between effects. Check the selection before starting.
 
 ![Pulse controls with the reaction, gap and total cost](../images/pad-pulse-en.png)
 
@@ -59,11 +65,11 @@ There is no interval to set. In **LIVE**, TipPad sends the next tip only after t
 
 ## Pulse without a tip count
 
-Select **∞** before starting to run without a tip count. Try it in **TEST** without spending tokens or using the session allowance.
+Select **∞ Continuous** before starting to run without a tip count. Try it in **TEST** without spending tokens or using the session allowance.
 
 **Set a [session limit](#session-limit) before using ∞ in LIVE.** A session limit of **0** leaves spending uncapped. The run can spend your entire available balance.
 
-1. Choose a reaction and check the amount per tip. Before starting, hold ↑, Y or △ for **0.8 seconds** and release to turn **∞** on or off. A short tap in **∞** restores the previous count. With a mouse, click **∞** next to **Tips**.
+1. Choose a reaction and check the amount per tip. Before starting, hold ↑, Y or △ for **0.8 seconds** and release to turn **∞** on or off. A short tap in **∞** restores the previous count. With a mouse, select **∞ Continuous** or **Fixed count**.
 2. Tap ↓, A or ×, or click **Start**. In **LIVE**, each **∞** start requires separate confirmation, even for one token per tip. Check the recipient and amount. Use the [shoulder button gesture](#confirm-or-cancel) with either hand or click **Send** in the mouse dialog. This approves the starting price for this run.
 3. Adjust the gap with a stick or slider as usual. Tap LB/RB or L1/R1 to pause or resume. To stop, click either stick, select **Stop** or press Esc if TipPad receives it. Any other controller button except the shoulder and reaction buttons also stops the run.
 
@@ -89,13 +95,13 @@ Select **Mouse** in the full panel or **Mini**. This tab works without a control
 
 Check the buttons against the room's [toy menu](#toys) or saved profile. Try **Single tip** in **TEST** by clicking a reaction. For real tips, check the [room profile](#choose-a-room-profile), then [enable live tips](#check-chat-and-enable-live-tips). In **LIVE**, clicking a reaction in **Single tip** can spend tokens immediately.
 
-For consecutive tips without a timed gap, see [Quick batch](#quick-batch).
+In **Mouse** → **Pulse**, choose **Fixed count**, [**∞ Continuous**](#pulse-without-a-tip-count) or [**Quick batch**](#quick-batch). Only the first two use the gap slider.
 
 ### Set the rhythm
 
 1. Choose **Pulse** and select a reaction with a fixed duration. **Random** and **Random time** have no reliable duration for this mode.
 2. Adjust **Gap after effect** in 0.1-second steps. The initial gap is 20% of the reaction duration. Before starting, choosing a different duration keeps the same proportion within the slider's range. Expand the range for longer breaks.
-3. Under **Tips**, enter a fixed count from 2 to 100 (default 5) or select [**∞**](#pulse-without-a-tip-count). Check the pace and cost per tip. For a fixed count, also check the total. Five tips of 2 tokens cost 10 tokens. The threshold and session limit apply to the **full 10 tokens**. Select **Start**.
+3. For **Fixed count**, enter 2-100 tips (default 5). Check the pace and cost per tip. For a fixed count, also check the total. Five tips of 2 tokens cost 10 tokens. The threshold and session limit apply to the **full 10 tokens**. Select **Start**.
 4. Adjust the gap during the run, or select **Pause**, **Resume** or **Stop**. If TipPad has already started typing a chat command (about 70 ms before sending), the new gap takes effect on the next cycle. Stopping cannot reverse a tip already attempted. These settings are temporary.
 
 | Reaction | Default gap | Normal range | Extended range | Default interval between sends |
@@ -139,7 +145,7 @@ Drag the dotted header to move the panel. To move it with the keyboard, press Ta
 3. Turn on **Show in fullscreen player** to keep the panel visible over the video. Turn it off to hide the panel in fullscreen. It is off by default.
 4. Select **Reset** to restore the default appearance. Select **Done** to close the settings.
 
-**Mini** switches to a smaller layout and keeps the current sending mode. Select **Full** to restore the full layout. Press the minus button to collapse the panel to a small, movable TipPad button. Press **+** to expand it.
+**Mini** keeps the amounts and sending mode visible. You can still open **Session** or select **Create room profile** in a room without a profile. As you scroll, the action bar stays at the bottom with **Check chat** and **Enable live tips** in **TEST**, or pause and stop controls during a run. Select **Full** to restore the full layout. Press the minus button to collapse the panel to a small, movable TipPad button. Press **+** to expand it.
 
 When the panel is visible, you can collapse or expand it with either hand. **Press and release the same stick twice** (LS or RS on Xbox, L3 or R3 on PlayStation). Each press lasts 30-300 ms. Wait 50-450 ms between the first release and the second press. Leave all other buttons released. You can use either stick to expand the panel, even if you used the other one to collapse it.
 
@@ -168,9 +174,11 @@ Keep the room tab focused. If using a controller, keep it connected. TipPad stil
 
 TipPad starts in **TEST** and checks the visible room name against the page address. If either is missing, the panel may stay hidden. Open the standard split chat layout. If you use VibeMate, check for an [automatic room profile](#automatic-room-profiles) first.
 
-To start with the sample, open **Profiles**, select **demo_room** and choose **Copy profile**. Check the recipient, edit the threshold and select **Save**. You can also [create a profile from the room menu](#toys). Set a slot to 0 to disable it. A threshold of 0 requires confirmation for each single tip, each run and each new price in **∞**.
+If the room has no profile, choose **Gamepad** → **Create room profile**. This opens a copy of **demo_room** with the room name filled in. You can also [use the room menu](#toys). Check the recipient, amounts and threshold. A zero threshold requires confirmation for each tip, run and new price in **∞**.
 
-Violentmonkey stores room names, amounts, labels, thresholds and patterns with this script. Deleting a profile removes its entry from script storage. The practice template is reserved. Demo edits only last until you reload the local page.
+For each button, enter **Tokens** and **Effect**. In **Sec**, enter a whole number of seconds (1-86400) for a timed reaction or 0 for an unknown duration. Select **Save**. Changing the amount clears the duration. Renaming the effect keeps it. Set the amount to 0 to disable the button.
+
+Violentmonkey stores room names, amounts, labels, durations, thresholds and patterns with this script. Deleting a profile removes its entry from script storage. The practice template is reserved. Demo edits only last until you reload the local page.
 
 ## Automatic room profiles
 
@@ -196,7 +204,9 @@ For example, with a threshold of 15, a 15-token tip normally goes through on rel
 
 Saving a profile manually, importing it or saving a sequence for the room keeps your assignments in place when a new VibeMate menu arrives. **Auto** in **Toys** only changes how TipPad reads the menu.
 
-TipPad caches the 64 most recent VibeMate menus locally. It can restore a profile after you close the widget, reload the page or return to the room. Look for the **Saved menu** label when using cached data. A remembered device name does not establish a current connection.
+TipPad caches the 64 most recent VibeMate menus locally. It can restore a profile after you close the widget, reload the page or return to the room. Look for the **Saved menu** label when using cached data. A remembered device name does not establish a current connection. If a VibeMate menu is present but incomplete or conflicts with the automatic profile, TipPad blocks **LIVE**. Wait for a complete menu and check the amounts again.
+
+Hiding the widget keeps its data available. If the widget supplying the current menu disappears from the page entirely during **LIVE**, TipPad stops tips that depended on it. Check the saved prices before enabling tips again.
 
 To remove a profile and its cached menu, open **Profiles**, select the room, choose **Delete** and confirm. Automatic setup stays off for that room until the next visit. If VibeMate provides a matching menu then, TipPad can create a fresh profile.
 
@@ -206,7 +216,7 @@ To remove a profile and its cached menu, open **Profiles**, select the room, cho
 
 Open **Toys** to see which single tips match a room's reaction menu. You can view the menu without a room profile or VibeMate. Reading it does not send tips.
 
-**Controller buttons still trigger single tips in this view.** Check the button labels next to each reaction. Try them in **TEST** first. In **LIVE**, a press can spend tokens under the usual confirmation rules.
+**Opening Toys turns off live sending.** With a profile selected, press a mapped controller button to highlight the matching reaction without spending tokens. Select **Gamepad** to return to controller mode. You must enable live sending again before spending tokens.
 
 TipPad compares confirmed menus as they change, including when you revisit a room with a saved VibeMate menu. **Menu changed** shows **previous → current**. Check the current button labels before tipping. If automatic assignments change, TipPad turns off **LIVE**. Manually saved assignments stay in place.
 
@@ -239,7 +249,7 @@ The rate in tokens per minute assumes one tip as soon as the previous reaction e
 
 1. If you want to keep the previous assignments, [export a YAML backup](#transfer-settings) first.
 2. Select **Preview profile**. An exact command takes priority over a range. For example, if `2` selects Wave and `2-10` selects Low, the first available Low amount is 3. TipPad uses the first available amount from each range and fills the slots with the 12 lowest amounts in ascending order. Unused slots are disabled.
-3. Review the amounts and labels. Select **Save** to replace all 12 single-tip assignments for this room. An existing profile keeps its threshold and sequences. A new manual profile created with **Preview profile** starts with a threshold of 0 and no sequences. Saving makes this a manual profile and includes it in the usual YAML export.
+3. Review the amounts, labels and durations. Select **Save** to replace all 12 single-tip assignments for this room. An existing profile keeps its threshold and sequences. A new manual profile created with **Preview profile** starts with a threshold of 0 and no sequences. Saving makes this a manual profile and includes it in the usual YAML export.
 
 For a fixed duration, TipPad highlights the latest matching reaction and estimates the remaining time from the simulated tip in **TEST** or the chat command in **LIVE**. The timer receives no signal from the device. It cannot confirm a charge or physical response and never changes the amount, confirmation rules or session limit.
 
@@ -247,9 +257,9 @@ For a fixed duration, TipPad highlights the latest matching reaction and estimat
 
 ![Confirmation with the room, threshold and session budget](../images/live-en.png)
 
-TipPad uses the [Chaturbate chat command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is a whole number of tokens. For each tip, TipPad enters the command in public room chat and clicks the chat send button once. It never uses the separate tip form or retries a command.
+Stable uses the [Chaturbate chat command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is a whole number of tokens. For each tip, TipPad enters the command in public room chat and clicks the chat send button once. It never uses the separate tip form or retries a command.
 
-1. In **TEST**, open the room's public chat. Leave the message box empty and move focus out of it. Select **Check chat**. This checks the controls without typing or sending anything.
+1. In **TEST**, choose **Gamepad** or **Mouse** and open the room's public chat. Leave the message box empty and move focus out of it. Select **Check chat**. This checks the controls without typing or sending anything.
 2. Select **Enable live tips** or [use the controller](#enable-live-tips-with-one-hand). Check the recipient, room confirmation threshold and session limit in the dialog. With the pointer, select **Enable** to proceed or **Cancel** to stay in **TEST**. Switching modes or losing focus cancels a pending request.
 3. Look for **LIVE** before spending tokens. Leave public chat open and the input empty between tips.
 
@@ -257,7 +267,7 @@ TipPad stops if you have a draft, private messaging is active, it cannot identif
 
 ### Enable live tips with one hand
 
-Start in **TEST** with all buttons released. If the panel is collapsed to **+**, expand it first by pressing **+** or double-clicking either stick. A panel hidden by fullscreen can stay hidden. You must be able to see the confirmation dialog.
+Select **Gamepad** in **TEST** with all buttons released. If the panel is collapsed to **+**, expand it first by pressing **+** or double-clicking either stick. A panel hidden by fullscreen can stay hidden. You must be able to see the confirmation dialog.
 
 | Controller  | Left hand | Right hand |
 | ----------- | --------- | ---------- |
@@ -320,7 +330,7 @@ The YAML field `controls.limit` stores the session limit and `controls.strength`
 
 ## Send one tip
 
-The table shows the sample profile. If your room uses another profile, check the amounts displayed in TipPad.
+Choose **Gamepad** → **Single tips**. The table shows the sample profile. If your room uses another profile, check the amounts displayed in TipPad.
 
 Use one side at a time. For the last two rows, hold the shoulder button or fully press the trigger before tapping a direction or face button. Release all controls between actions.
 
@@ -334,23 +344,23 @@ Try both sides in **TEST** first. [Enable live tips](#check-chat-and-enable-live
 
 ## Confirm or cancel
 
-In **LIVE**, TipPad compares a single tip or the total of a fixed-length run with the room threshold. Amounts up to and including the threshold normally go through on a click or controller button release. Starting **∞** always requires separate confirmation, regardless of the amount per tip. [Switching reactions in ∞](#switch-reactions-during-a-run) has its own confirmation gesture. The session limit always applies.
+A lock beside an amount means confirmation is required in **LIVE**. The room threshold applies to a single tip or the full cost of a programmed sequence or **Fixed count** run. Amounts at or below it normally go through on a click or button release. **Quick batch** and **∞ Continuous** always require separate confirmation. [Switching reactions in ∞](#switch-reactions-during-a-run) has its own confirmation gesture. The session limit always applies.
 
-**For 60 seconds after an uncertain attempt, repeating the same amount in that room requires confirmation**, even below the threshold. This includes starting a sequence with a step of that amount. TipPad treats an attempt as uncertain if it clicks the chat send button but cannot verify the exact balance decrease, including when the balance is unavailable or an error occurs after the click. Check your balance first. TipPad never retries automatically.
+**If TipPad cannot verify the exact balance decrease, check your balance on the site.** For up to 60 seconds after the attempt, new live runs are blocked across rooms, including Pulse and Quick batch. Repeating a single tip of the same amount in that room requires extra confirmation, even below the threshold. TipPad never retries automatically.
 
 In **Mouse**, check the recipient and amount in the confirmation dialog, then confirm or cancel with the mouse. If a previous charge is uncertain, check the site balance first.
 
 To confirm a single tip or start a run with a controller, tap one shoulder button (LB/RB or L1/R1) for 40-400 ms, release for 65-900 ms and hold the same button for one second. Complete the gesture within seven seconds. For a sequence, release within two seconds after confirmation.
 
-Switching tabs, losing focus or disconnecting the controller turns off live sending. Esc does the same when TipPad receives the key. See [Floating panel](#floating-panel) for the effects of moving, resizing and collapsing the panel.
+Switching browser tabs, losing focus or disconnecting the controller turns off live sending. Esc does the same when TipPad receives the key. See [Floating panel](#floating-panel) for the effects of moving, resizing and collapsing the panel.
 
 ## Program a sequence
 
 ![Sequence editor with a 17-token total](../images/editor-en.png)
 
-**Check for VibeMate Auto Tip before starting a live sequence.** When Auto Tip is visible for this room, TipPad displays a warning and shows the sent and remaining amounts if it can read the counter. These amounts stay outside TipPad's session total. During the conflict, TipPad blocks new live sequences and stops an active one. Single tips and **TEST** remain available. Stopping a sequence cannot undo an attempted payment.
+**Check for VibeMate Auto Tip before starting a live sequence.** TipPad checks all VibeMate widgets for the room. When it sees an active Auto Tip panel, TipPad displays a warning and shows the sent and remaining amounts if it can read the counter. These amounts stay outside TipPad's session total. During the conflict, TipPad blocks new live sequences and stops an active one. Single tips and **TEST** remain available. Stopping a sequence cannot undo an attempted payment.
 
-Choose **Sequences** or press either stick (LS/RS or L3/R3) for 0.8 seconds and release. Click a row to edit it. To run it, tap the corresponding direction or face button. For example, `2@1;5@2;10` sends 2, waits one second, sends 5, waits two seconds and sends 10. An amount without an explicit delay uses the common interval. The last delay only applies if another cycle follows.
+Choose **Gamepad** → **Sequences** or, from **Single tips**, press either stick (LS/RS or L3/R3) for 0.8 seconds and release. Click a row to edit it. To run it, tap the corresponding direction or face button. For example, `2@1;5@2;10` sends 2, waits one second, sends 5, waits two seconds and sends 10. An amount without an explicit delay uses the common interval. The last delay only applies if another cycle follows.
 
 A programmed sequence can send up to 100 tips per run. Amounts are integers from 1 to 999999. Intervals are whole seconds from 1 to 3600. The site may impose additional limits. The threshold applies to the sum of all cycles. Confirm the complete cost and verify that the balance is visible. The preview adds up the delays. Actual time includes processing.
 

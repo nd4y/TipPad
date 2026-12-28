@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.19.0
+// @version      1.20.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Mouse and gamepad tips, adjustable pulses and sequences. Starts in test mode.
@@ -199,6 +199,7 @@
     getLayout = () => layouts.both,
     feedback = () => {},
     repeatWarning = () => "",
+    sequenceHold = () => "",
   ) {
     const left = [13, 15, 14, 12],
       right = [0, 1, 2, 3];
@@ -322,6 +323,8 @@
           reset();
           return adjust();
         }
+        const hold = pending.steps && sequenceHold(pending);
+        if (hold) return reset(hold);
         warning = repeatWarning(pending);
         if (
           !warning &&
@@ -1029,43 +1032,48 @@
       ? menuRules(entry.slots.map(([n, label, seconds]) => ({ start: n, end: n, label, seconds })))
       : [];
   }
-  function storeRoom(key, value) {
+  function roomUpdate(key, value) {
     const rooms = cachedRooms();
     rooms.delete(key);
     if (value) rooms.set(key, value);
-    const entries = [...rooms].slice(-64);
-    GM_setValue(autoKey, entries);
-    if (JSON.stringify(GM_getValue(autoKey, null)) !== JSON.stringify(entries))
-      throw Error(t("Could not save the VibeMate menu", "Не удалось сохранить меню VibeMate"));
+    return [autoKey, [...rooms].slice(-64), GM_getValue(autoKey, [])];
   }
 
-  function roomWidget() {
-    const roots = [
-      document.querySelector("lvs-content-ui"),
-      document.fullscreenElement?.querySelector('[data-lvs-fullscreen-host="1"]'),
-    ];
-    const widgets = roots.flatMap((host) => [
-      ...(host?.shadowRoot?.querySelectorAll(".tip-widget") || []),
+  // The regular and fullscreen hosts can coexist. Detect external sending
+  // across both, independently of whether a menu can be trusted.
+  function roomWidgets() {
+    const hosts = new Set([
+      ...document.querySelectorAll("lvs-content-ui"),
+      ...(document.fullscreenElement?.querySelectorAll('[data-lvs-fullscreen-host="1"]') || []),
     ]);
-    if (widgets.length !== 1) return;
-    const widget = widgets[0];
-    const titles = widget.querySelectorAll(".tip-widget__title b");
-    if (titles.length !== 1) return;
-    const owner = titles[0].textContent.trim().toLowerCase();
-    if (!roomOK(owner)) return;
-    return { widget, owner };
+    if (document.fullscreenElement?.matches('[data-lvs-fullscreen-host="1"]'))
+      hosts.add(document.fullscreenElement);
+    const roots = [...hosts].map((host) => host.shadowRoot).filter(Boolean);
+    const widgets = roots.flatMap((root) =>
+      [...root.querySelectorAll(".tip-widget")].map((widget) => {
+        const titles = widget.querySelectorAll(".tip-widget__title b");
+        const owner = titles.length === 1 ? titles[0].textContent.trim().toLowerCase() : "";
+        return { widget, owner: roomOK(owner) ? owner : "" };
+      }),
+    );
+    return { roots, widgets };
   }
 
   // VibeMate 1.6.2 mounts the active Auto Tip panel next to the widget.
   // An Auto tab with a filled-in form or a pause icon is not a running plan.
-  function runningAutoTip(name, context = roomWidget()) {
-    if (!context || context.owner !== name) return;
-    const { widget } = context;
-    const panels = [...widget.parentNode.querySelectorAll("section.auto-tip-floating")].filter(
-      (el) =>
-        el.parentNode === widget.parentNode &&
-        !el.matches(".auto-tip-floating-leave-active,.auto-tip-floating-leave-to") &&
-        visible(el),
+  function runningAutoTip(name, { roots, widgets } = roomWidgets()) {
+    const panels = roots.flatMap((root) =>
+      [...root.querySelectorAll("section.auto-tip-floating")].filter((el) => {
+        if (
+          el.matches(".auto-tip-floating-leave-active,.auto-tip-floating-leave-to") ||
+          !visible(el)
+        )
+          return false;
+        // A running card can outlive the menu. Unless clearly associated
+        // with another room, keep protecting the shared balance.
+        const siblings = widgets.filter((c) => c.widget.parentNode === el.parentNode);
+        return !siblings.length || siblings.some((c) => !c.owner || c.owner === name);
+      }),
     );
     if (!panels.length) return;
     const stats =
@@ -1078,8 +1086,21 @@
       ? { sent: values[0], remaining: values[1] }
       : {};
   }
-  function widgetMenu(name, context = roomWidget()) {
-    if (!context) return;
+  function widgetMenu(name, { widgets } = roomWidgets()) {
+    // Sample other rooms too: an unchanged set of nodes must not be
+    // attributed to a different owner after a title-only navigation.
+    const menus = [];
+    for (const context of widgets) {
+      const menu = readWidget(name, context);
+      if (context.owner === name || !context.owner) menus.push(menu);
+    }
+    if (!menus.length) return;
+    const first = menus[0];
+    if (!first || menus.some((m) => !m || JSON.stringify(m) !== JSON.stringify(first)))
+      return { names: [], rules: [], complete: false };
+    return first;
+  }
+  function readWidget(name, context) {
     const { widget, owner } = context;
     const names = [...widget.querySelectorAll(".tip-widget__toy-status")]
       .slice(0, 8)
@@ -1147,7 +1168,7 @@
       names,
       offline,
       rules,
-      complete: complete && (!buttons.length || !!rules.length || onlyCommands),
+      complete: complete && (!!rules.length || onlyCommands),
       onlyCommands,
     };
   }
@@ -1835,11 +1856,11 @@
           width:396px;max-height:var(--max-h);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
           font:14px/1.4 system-ui,sans-serif;color:#f7f5ff;background:#171720;border:1px solid #464456;
           border-radius:16px;padding:14px;box-shadow:0 8px 34px #0007;overflow-wrap:anywhere}
-        main{opacity:var(--rest,1)}
+        main{opacity:var(--rest,1);scroll-padding-block:60px 62px;scrollbar-color:#55516a #171720}
         main:is(:hover,:focus-within,.attention,.running,.dragging),
         main:has(#designer:not([hidden]),#editor:not([hidden]),#appearance:not([hidden])){opacity:1}
         header,.row,.actions{display:flex;align-items:center;gap:8px}
-        header{position:sticky;top:0;z-index:1;background:#171720;box-shadow:0 -14px #171720,0 5px #171720;
+        header{position:sticky;top:0;z-index:2;background:#171720;box-shadow:0 -14px #171720,0 6px #171720;
           font-weight:750;font-size:16px;gap:6px}
         #grip{display:grid;grid-template-columns:10px auto 1fr;align-items:center;gap:0 7px;
           flex:1;min-width:0;min-height:32px;cursor:grab;touch-action:none;user-select:none;border-radius:6px}
@@ -1858,7 +1879,11 @@
         #diagnostics,#sessionEditor{margin-top:14px}
         #diagnostics h3,#sessionEditor h3{font-size:16px;flex:1;margin:0}
         #diagnostics .row button,#sessionEditor .row button{flex:none}
-        #budget,#meter{margin:10px 0 6px;font-size:13px;font-variant-numeric:tabular-nums;color:#98ecd5}
+        #budget,#meter{font-size:13px;font-variant-numeric:tabular-nums;color:#98ecd5}
+        #sessionBar{margin:6px 0 8px;line-height:1.28}
+        #sessionBar #session{flex:none;padding:5px 9px;color:#b1f5e1;background:#16332f;border-color:#37685f;font-size:12px}
+        #sessionBar #session:hover{background:#215047}
+        .running #session{display:none}
         #meter{background:#163430;padding:10px;border-radius:10px;margin-bottom:12px}
         #budget.exhausted,#sessionError{color:#ffbe9c}
         #sessionEditor label{display:flex;align-items:center;gap:8px;margin:8px 0}
@@ -1908,59 +1933,87 @@
           color:inherit;padding:7px 9px;font:inherit;line-height:1.3}
         button{cursor:pointer;font-weight:600}
         button:hover{background:#413b57}
-        button:focus-visible,input:focus,select:focus{outline:2px solid #cc99ff;outline-offset:1px}
+        :is(button,input,summary,select,textarea,a,[tabindex]):focus-visible{outline:2px solid #cc99ff;outline-offset:1px}
         button:disabled{cursor:default;opacity:.55}
         #mode{border-radius:6px;font:bold 11px system-ui;letter-spacing:.06em;padding:5px 7px;
           color:#71e7ce;background:#14352f}
         .live #mode,.live #arm{background:#702d23;color:#ffe0cd;border-color:#e99974}
-        #status{background:#262236;border-radius:10px;padding:10px;margin:10px 0;color:#efe4ff;
-          font-weight:600;font-size:14px;min-height:40px}
+        #status{background:#262236;border-radius:9px;padding:9px 10px;margin:9px 0 6px;color:#efe4ff;
+          font-weight:600;font-size:14px;min-height:38px;font-variant-numeric:tabular-nums}
+        .live #status{background:#392924;color:#ffe1ce;box-shadow:inset 3px 0 #f3ac7f}
+        #setupRoom{width:100%;margin-bottom:6px;background:#3d2c55;border-color:#946ad7}
+        #summary{font-size:12px;margin:8px 0}
         #grid{display:grid;grid-template-columns:1.5fr repeat(4,1fr);gap:4px;text-align:center;align-items:center}
         #grid b{font-size:13px;color:#cbc7df}
         #grid span{background:#232430;border-radius:6px;padding:6px 0;font-weight:700;font-variant-numeric:tabular-nums}
         #grid .ask{color:#dfb8ff;background:#332644}
+        :is(#grid .ask,.card .ask,#mouseGrid .ask b)::before{content:"";display:inline-block;width:10px;height:12px;
+          vertical-align:-1px;margin-right:3px;background:currentColor;
+          mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 14'%3E%3Cpath d='M3 6V4a3 3 0 1 1 6 0v2' fill='none' stroke='black' stroke-width='2'/%3E%3Crect x='1' y='6' width='10' height='8' rx='2'/%3E%3C/svg%3E") center/contain no-repeat}
+        #grid span{display:flex;align-items:center;justify-content:center;flex-wrap:wrap}
+        #grid .ask::before{flex:none}
         #grid .free{color:#90e6cc}
         #grid .off{color:#9390a6}
         .actions{margin-top:10px;flex-wrap:wrap}
         .actions button{flex:auto}
         #options{gap:5px}
-        #options button{font-size:12px;padding:8px 5px}
+        #options button{font-size:13px;padding:7px 5px}
+        #liveBar,#runActions{position:sticky;bottom:0;z-index:1;background:#171720;
+          box-shadow:0 14px #171720,0 -6px #171720;flex-wrap:nowrap}
+        #arm,#halt{flex:1}
+        #liveBar #probe{flex:none;font-size:13px;padding:8px}
+        #liveBar #arm{flex:1}
+        main:not(.running) #runActions,.browsing #liveBar,.live #probe{display:none}
         #arm,#save{background:#633aa5;border-color:#946ad7}
         .live #arm{font-weight:800}
-        #device{display:block;margin-top:8px}
-        #layouts{display:flex;gap:3px;padding:3px;margin-top:10px;border-radius:10px;background:#101018}
-        #layouts button{flex:auto;font-size:13px;padding:6px 4px;color:#d8d5e6;background:transparent;border-color:transparent}
+        #device{display:block;margin:4px 0 6px;font-size:12px}
+        #device.issue{color:#ffcbab}
+        #layouts{display:flex;gap:3px;padding:2px;margin:6px 0 0;border-radius:9px;background:#101018}
+        #layouts button{flex:auto;font-size:12px;padding:4px;color:#d8d5e6;background:transparent;border-color:transparent}
         #layouts button[aria-pressed=true]{color:#a2f5df;background:#14352f;border-color:#447c70}
         #layouts button:hover{border-color:#a2f5df}
-        .compact #layouts,.compact #updates{display:none}
-        #updates{border-top:1px solid #383546;padding-top:8px;font-size:13px;color:#c8c6d7}
-        #updates summary{cursor:pointer}
+        .compact :is(#layouts,#updates,#help){display:none}
+        #updates,#help{font-size:13px;color:#c8c6d7}
+        #help{border-top:1px solid #383546;padding-top:4px;margin-top:10px}
+        #panel summary{cursor:pointer;padding:5px 0;line-height:1.2}
+        #panel summary:hover{color:white}
+        #betaWarning{color:#ffd2af}
         #updates a{color:#a2f5df;text-underline-offset:3px}
         #updates a:focus-visible,#updates summary:focus-visible{outline:2px solid #cc99ff;outline-offset:2px}
         .dual #grid{grid-template-columns:1.7fr repeat(4,1fr)}
         .dual #grid b{font-size:12px}
-        .dual .entry{grid-template-columns:51px 72px 1fr}
         .dual .card{grid-template-columns:54px 1fr auto}
         .row>*{flex:1}
-        .entry{display:grid;grid-template-columns:38px 78px 1fr;gap:6px;align-items:center;margin:4px 0}
-        .entry input{width:100%;font-size:13px;padding:6px}
+        .entry,#entryTitles{display:grid;grid-template-columns:48px 65px minmax(0,1fr) 55px;gap:5px;align-items:center;margin:4px 0}
+        .entry input{width:100%;font-size:13px;padding:7px 4px;font-variant-numeric:tabular-nums}
+        .entry input[type=number]{appearance:textfield}
+        .entry input::-webkit-inner-spin-button{appearance:none}
+        #entryTitles{padding:5px 5px 5px 3px;color:#cac5df;font-size:12px;border-top:1px solid #3b394d}
         .entry b{font-size:13px}
         h4{font-size:13px;margin:10px 0 4px;color:#d2adff}
         #limit{width:90px}
         #name{width:100%}
         #editor{margin-top:10px}
-        #editor footer{background:#171720;padding:4px 0}
+        #editor footer{position:sticky;bottom:0;background:#171720;padding:4px 0;box-shadow:0 14px #171720}
         #entries{max-height:max(150px,calc(100dvh - 420px));overflow:auto;padding:0 5px 5px 3px;scrollbar-width:thin}
         #entries h4:first-child{margin-top:0}
         #compact{padding:5px 8px;font-size:12px;height:32px}
-        .compact #panel>:is(#grid,#device,p,#options),.mini #compact{display:none}
-        .compact #status{margin-bottom:0}
+        .compact #panel>:is(#device:not(.issue),#summary,#options),.mini #compact{display:none}
+        .compact #status{margin:6px 0 4px;padding:7px;min-height:32px;font-size:13px}
+        .compact #grid span,.compact .card{padding-block:4px;font-size:13px}
+        .compact #sessionBar{margin-block:4px}
         .compact{padding:10px;width:345px}
         .compact #arm{font-size:13px;padding:5px}
         #error,#invalid{color:#ffad9b}
-        #tabs{background:#101018;border-radius:10px;padding:3px;gap:3px;margin-top:10px}
-        #tabs button{font-size:13px;border:1px solid transparent;background:transparent;color:#ccc8dd}
-        #tabs button{padding-inline:3px;flex:1 1 auto}
+        #tabs,.choices{display:flex;gap:4px;margin-top:8px}
+        #tabs{background:#0e0e16;border-radius:11px;padding:3px;margin-top:11px}
+        #tabs button,.choices button{padding:7px 2px;flex:1;font-size:13px}
+        #tabs button{display:flex;align-items:center;justify-content:center;gap:5px;
+          border-color:transparent;background:transparent;color:#ccc8dd}
+        #tabs svg{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+        .choices button{background:#20202d;color:#dcd9ed;border-color:#444155}
+        #tabs button:hover,.choices button:hover{border-color:#b699e5}
+        .choices button[aria-pressed=true]{color:#a2f5df;background:#153431;border-color:#4c887a}
         #autoProfile{margin:7px 0 2px;color:#a2f5df;font-size:12px;font-weight:600}
         #autoProfile.cached{color:#ffdbac}
         #roomDevice{font-size:12px;margin:5px 0;color:#c9c4dc;overflow-wrap:anywhere}
@@ -1997,21 +2050,17 @@
         #toyText{width:100%;resize:vertical;background:#101018;color:#fff;padding:8px;font:inherit;border-radius:8px;border:1px solid #686080}
         #toyError{color:#ffad9b}
         #toyCreate{width:100%;margin-top:10px;font-size:13px;border-color:#8666ac}
-        #panel:has(#toys:not([hidden]))>:is(#singleHelp,#grid,#switchHelp,#panelHelp){display:none}
+        .browsing #panel>:is(#layouts,#grid,#patterns,#summary,#help,#setupRoom){display:none}
         .running #panel>:is(#toyWarning,#toyClock):not([hidden]){display:block}
         #tabs button[aria-pressed=true]{color:#f7f2ff;border-color:#785ba2;background:#3b2c54}
-        .mouse #panel>:is(#layouts,#grid,#patterns,#device,#singleHelp,#switchHelp,#seriesHelp,#panelHelp),
+        .mouse #panel>:is(#layouts,#grid,#patterns,#device),
+        .mouse #help>:is(#singleHelp,#switchHelp,#seriesHelp,#panelHelp,#pulseShortcut),
         .mouse #panel:has(#pulseTab[aria-pressed=true])>:is(#toyClock,#summary),
         .mouse #pauseHelp,.running #mousePane>:not(#pulseControls),
         .running #pulseControls>:is(#pulseActions,#pulseCost),
         .running #mousePane:has(#batchToggle[aria-pressed=true]){display:none}
         .padPulse.running #panel>#toyClock:not([hidden]){display:none}
-        #padPulseTab{width:100%;margin-top:7px;display:flex;align-items:center;justify-content:space-between;
-          gap:6px;background:#232331;border-color:#444154;font-size:13px}
-        #padPulseTab small{font-size:12px;font-weight:500}
-        #padPulseTab:hover,#padPulseTab[aria-pressed=true]{border-color:#65b5a2;background:#153431;color:#a2f5df}
-        #panel:has(#toys:not([hidden])) #padPulseTab,.mouse #padPulseTab,
-        .padPulse :is(#mouseModes,#startPulse,#summary,#singleHelp,#switchHelp,#toyClock){display:none}
+        .padPulse :is(#startPulse,#summary,#singleHelp,#switchHelp,#toyClock){display:none}
         #padStartHelp{font-size:13px;font-weight:650;color:#a2f5df;text-align:right;white-space:nowrap;flex:auto}
         #padGuide{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;
           font-size:13px;line-height:1.55;margin-bottom:7px;color:#d9d4e9}
@@ -2021,10 +2070,7 @@
         .padPulse #pauseHelp{color:#d5c9e6}
         .padPulse #mouseHint{color:#b4e7db}
         #mousePane{font-variant-numeric:tabular-nums;margin:10px 0}
-        #mouseModes{display:flex;gap:6px;margin-bottom:8px}
-        #mouseModes button{flex:1;padding:6px;font-size:13px;border-color:#403d52}
-        #mouseModes button[aria-pressed=true]{background:#153431;border-color:#447c70;color:#a2f5df}
-        #mouseGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;
+        #mouseGrid{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;
           max-height:218px;overflow:auto;scrollbar-width:thin;padding:2px}
         #mouseGrid button{padding:7px 3px;border:1px solid #413e53;background:#252534}
         #mouseGrid button:hover{background:#38354b;border-color:#aaa2c3}
@@ -2032,10 +2078,8 @@
         #mouseGrid b{font-size:17px;color:#90ecd2}
         #mouseGrid .ask b{color:#dfbaff}
         #mouseGrid small{display:block;margin-top:2px;font-size:12px;font-weight:500;line-height:1.35;color:#e3def3}
-        #mouseHint{font-size:12px;flex:1;margin:0}
-        #pulseOptions{display:flex;align-items:center;gap:8px;margin-top:8px}
-        #batchToggle{font-size:13px;border-color:#785ba2;padding:6px 9px}
-        #batchToggle[aria-pressed=true]{color:#a2f5df;background:#153431;border-color:#65b5a2}
+        #mouseHint{font-size:12px;margin:6px 0 0}
+        #pulseModes button{font-size:12px}
         #batchShortcut{display:block;font-weight:500;font-size:12px;margin-top:2px}
         #pulseControls{padding:10px 11px 9px;border-radius:11px;background:#232132;margin:9px 0}
         #pulseControls .row{justify-content:space-between;flex-wrap:wrap}
@@ -2049,14 +2093,23 @@
         #pulseActions{margin-top:9px}
         #countLabel,#batchLabel{flex:none;white-space:nowrap}
         #pulseCount,#batchCount{width:63px;margin-left:4px;padding:6px}
-        #pulseInfinite{flex:none;min-width:48px;font-size:23px;line-height:1;padding:5px 10px}
-        #pulseInfinite[aria-pressed=true]{flex:1;color:#a2f5df;background:#153431;border-color:#65b5a2}
         #startPulse{flex:1;background:#5e389b;border-color:#9673c8}
         .live #startPulse{background:#733b2c;border-color:#d9977b}
         .compact #mouseGrid button{padding-block:5px}
         .compact #mouseGrid{max-height:179px}
+        .padPulse:not(.running) :is(#layouts,#device:not(.issue)){display:none}
+        #panel:has(#pulseControls:not([hidden])) #mouseGrid{max-height:clamp(112px,calc(100dvh - 606px),218px)}
+        #panel:has(#pulseControls:not([hidden])) #mouseGrid button{padding-block:5px}
+        #panel:has(#pulseControls:not([hidden])) #mouseGrid small{margin-top:0}
+        #padGuide{margin-bottom:4px}
+        #panel:has(#pulseControls:not([hidden])) #mouseGrid{scroll-snap-type:y proximity}
+        #mouseGrid button{scroll-snap-align:start}
+        #moreEffects{display:block;color:#b1e6db;font-size:12px;text-align:right;margin-top:3px}
+        .padPulse #batchShortcut{display:inline;margin-left:4px}
+        .padPulse #pulseModes button{line-height:1.2;padding-block:4px}
+        .running #layouts{margin-block:4px}
         #patterns{display:grid;gap:6px}
-        .card{display:grid;grid-template-columns:40px 1fr auto;align-items:center;text-align:left;gap:8px;padding:9px 8px}
+        .card{display:grid;grid-template-columns:40px 1fr auto;align-items:center;text-align:left;gap:8px;padding:7px 8px}
         .card b{font-size:14px;color:#d5cbf0;text-align:center}
         .card span{min-width:0;overflow-wrap:anywhere}
         .card small{display:block;font-weight:400;font-size:12px}
@@ -2081,9 +2134,22 @@
         #switcher #switchConfirm{background:#713d2d;border-color:#d9977b;color:#ffe0cd}
         #switchHint{margin:6px 0 0;font-size:12px;color:#d9d4e9}
         #progress{width:100%;height:8px;accent-color:#ae85ff}
-        .running #panel>:not(#status,#run,#layouts,#budget,#mousePane){display:none}
-        .compact #seriesHelp,.compact #patterns,.compact #singleHelp{display:none}
-        .compact #tabs button{font-size:12px;padding:4px 6px}
+        .running #panel>:not(#status,#run,#runActions,#layouts,#sessionBar,#mousePane){display:none}
+        .compact :is(#tabs,.choices){margin-top:6px}
+        .compact :is(#tabs,.choices) button{font-size:12px;padding:5px 2px}
+        @media(max-width:380px){
+          #tabs svg{display:none}
+          #tabs button,.choices button,#options button{font-size:12px}
+          #grid span{font-size:12px}
+          #grid .ask::before{width:8px;margin-right:2px}
+        }
+        @media(max-height:460px){
+          .running #pulseControls{padding-block:5px;margin:4px 0}
+          .running #switchHint{display:none}
+          .running :is(#remaining,#padStop,#pauseHelp,#pulseInfo){margin:3px 0}
+          .running #mousePane{margin:4px 0}
+          .running #switcher{margin-top:4px}
+        }
         #collapse{font-size:20px}
         .mini{width:max-content;padding:5px 6px 5px 10px;border-radius:14px}
         .mini #grip{display:flex;flex:none}
@@ -2095,10 +2161,12 @@
         #config::backdrop,#livePrompt::backdrop{background:#090812a1}
         #livePrompt{width:min(396px,calc(100vw - 24px));overflow-wrap:anywhere}
         #livePrompt h3{font-size:18px;margin:0 0 12px}
+        #liveContext{background:#171720;position:sticky;top:0;box-shadow:0 -18px #171720,0 6px #171720}
         #liveRoom{color:#ffc3a6;font-weight:700}
         #liveTerms{padding:10px 12px;background:#272236;border-radius:10px;font-weight:600}
         #liveBudget{display:block;color:#98ecd5;margin-top:5px;font-variant-numeric:tabular-nums}
         #padPrompt{color:#a2f5df;font-weight:600;padding:10px 12px;background:#153431;border-radius:10px}
+        #expires{color:#ffccaa;font-variant-numeric:tabular-nums}
         #livePrompt .actions{margin:14px 0 0}
         #confirmLive{background:#843b26;border-color:#e99366;color:#fff0e7}
         #config h3{font-size:17px;margin:0}
@@ -2185,6 +2253,32 @@
           <div class="actions"><button id="resetView">${t("Reset", "Сбросить")}</button><button id="doneView">${t("Done", "Готово")}</button></div>
         </section>
         <section id="panel">
+          <div id="tabs" role="group" aria-label="${t("Controls", "Управление")}">
+            <button id="padTab" aria-pressed="true" aria-controls="padModes">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h10c3 0 4 5 5 11 0 3-3 3-5 0l-2-2H9l-2 2c-2 3-5 3-5 0C3 11 4 6 7 6Z"/><path d="M6 11h4m-2-2v4m7-1h.1M18 10h.1"/></svg>
+              ${t("Gamepad", "Геймпад")}
+            </button>
+            <button id="mouseTab" aria-pressed="false" aria-controls="mousePane">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg>
+              ${t("Mouse", "Мышь")}
+            </button>
+            <button id="toysTab" aria-pressed="false" aria-controls="toys">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h3l3-7 4 14 4-13 3 6h3"/></svg>
+              ${t("Toys", "Игрушки")}
+            </button>
+          </div>
+          <div id="padModes" class="choices" role="group" aria-label="${t("Gamepad mode", "Режим геймпада")}" hidden>
+            <button id="singleTab" aria-pressed="true">${t("Single tips", "Одиночные")}</button>
+            <button id="seriesTab" aria-pressed="false">${t("Sequences", "Серии")}</button>
+            <button id="padPulseTab" hidden aria-pressed="false" aria-controls="mousePane">${t("Pulse", "Пульсация")}</button>
+          </div>
+          <div id="mouseModes" class="choices" role="group" aria-label="${t("Mouse mode", "Режим мыши")}" hidden>
+            <button id="onceTab" aria-pressed="true">${t("Single tip", "Один раз")}</button>
+            <button id="pulseTab" aria-pressed="false">${t("Pulse", "Пульсация")}</button>
+          </div>
+          <div id="status" role="status" aria-live="polite"></div>
+          <div id="sessionBar" class="row"><div id="budget"></div><button id="session">${t("Session", "Сеанс")}</button></div>
+          <button id="setupRoom" hidden>${t("Create room profile", "Создать профиль комнаты")}</button>
           <div id="layouts" role="group" aria-label="${t("Button labels", "Обозначения кнопок")}">
             <button data-layout="auto">${t("Auto", "Авто")}</button>
             <button data-layout="xbox">Xbox</button>
@@ -2192,17 +2286,6 @@
           </div>
           <small id="device"></small>
           <p id="fullscreenNote" hidden>${t("Video captures clicks? Alt+Y opens confirmation or disables live tips.", "Если видео забирает клики, Alt+Y открывает подтверждение или выключает отправку.")}</p>
-          <div id="tabs" class="row" hidden>
-            <button id="singleTab" aria-pressed="true">${t("Single tips", "Одиночные")}</button>
-            <button id="seriesTab" aria-pressed="false">${t("Sequences", "Серии")}</button>
-            <button id="mouseTab" aria-pressed="false">${t("Mouse", "Мышь")}</button>
-            <button id="toysTab" aria-pressed="false">${t("Toys", "Игрушки")}</button>
-          </div>
-          <button id="padPulseTab" hidden aria-pressed="false" aria-controls="mousePane">
-            <span>${t("Pulse", "Пульсация")}</span><small id="pulseShortcut"></small>
-          </button>
-          <div id="status" role="status" aria-live="polite"></div>
-          <div id="budget"></div>
           <div id="autoProfile" hidden></div>
           <div id="roomDevice" role="status" hidden></div>
           <div id="autoTipWarning" role="alert" hidden></div>
@@ -2229,13 +2312,12 @@
           </section>
           <section id="mousePane" hidden aria-labelledby="mouseTab">
             <div id="padGuide" hidden><span id="padEffect"></span><span id="padCount"></span></div>
-            <div id="mouseModes" role="group" aria-label="${t("Tip mode", "Режим чаевых")}">
-              <button id="onceTab" aria-pressed="true">${t("Single tip", "Один раз")}</button>
-              <button id="pulseTab" aria-pressed="false">${t("Pulse", "Пульсация")}</button>
-            </div>
-            <div id="mouseGrid"></div>
-            <div id="pulseOptions"><p id="mouseHint"></p>
-              <button id="batchToggle" aria-pressed="false" hidden>${t("Quick batch", "Пакет")}<small id="batchShortcut" hidden></small></button>
+            <div id="mouseGrid" role="group" aria-label="${t("Effects", "Реакции")}"></div>
+            <small id="moreEffects" hidden></small>
+            <div id="pulseModes" class="choices" role="group" aria-label="${t("Repetition", "Повторение")}" hidden>
+              <button id="pulseTimed" aria-pressed="true">${t("Fixed count", "По счёту")}</button>
+              <button id="pulseInfinite" aria-pressed="false" aria-label="${t("Continuous pulse", "Бесконечная пульсация")}" title="${t("Pulse until stopped or out of tokens", "До остановки или исчерпания лимита или баланса")}">${t("∞ Continuous", "∞ Без конца")}</button>
+              <button id="batchToggle" aria-pressed="false">${t("Quick batch", "Пакет")}<small id="batchShortcut" hidden></small></button>
             </div>
             <div id="pulseControls" hidden>
               <div id="pulseTiming">
@@ -2249,11 +2331,11 @@
               <div class="row" id="pulseActions">
                 <label id="countLabel">${t("Tips", "Чаевых")} <input id="pulseCount" type="number" min="2" max="100" step="1" value="5"></label>
                 <label id="batchLabel" hidden>${t("Tips", "Чаевых")} <input id="batchCount" type="number" min="2" max="100" step="1" value="30"></label>
-                <button id="pulseInfinite" aria-pressed="false" aria-label="${t("Continuous pulse", "Бесконечная пульсация")}" title="${t("Pulse until stopped or out of tokens", "До остановки или исчерпания лимита или баланса")}">∞</button>
                 <span id="padStartHelp" hidden></span>
                 <button id="startPulse">${t("Start", "Старт")}</button>
               </div>
             </div>
+            <p id="mouseHint"></p>
           </section>
           <div id="run" hidden>
             <section id="switcher" hidden>
@@ -2267,26 +2349,31 @@
             </section>
             <progress id="progress" aria-label="${t("Steps completed", "Выполнено шагов")}" max="1" value="0"></progress>
             <p id="remaining"></p>
-            <div class="actions"><button id="freeze">${t("Pause", "Пауза")}</button><button id="halt">${t("Stop", "Стоп")}</button></div>
             <p id="padStop" hidden><span id="tiltHelp">${t("Tilt ↑ for shorter gaps, ↓ for longer. ", "Стик ↑ - пауза короче, ↓ - длиннее. ")}</span>${t("Click either stick to stop.", "Нажмите любой стик для остановки.")}</p>
             <p id="pauseHelp"></p>
           </div>
           <div id="patterns" hidden></div>
-          <p id="seriesHelp" hidden>${t("Select a row to edit. Press the D-pad or the matching face button to start. The threshold applies to the entire sequence.", "Нажмите строку для настройки. Для запуска нажмите стрелку или соответствующую правую кнопку. Порог действует на сумму всей серии.")}</p>
           <div id="grid"></div>
           <p id="summary"></p>
-          <p id="singleHelp"></p>
-          <p id="switchHelp"></p>
-          <p id="panelHelp"></p>
-          <div class="actions" id="options"><button id="session">${t("Session", "Сеанс")}</button><button id="devices">${t("Controllers", "Геймпады")}</button><button id="settings">${t("Profiles", "Профили")}</button><button id="transfer">${t("Import / export", "Импорт / экспорт")}</button><button id="probe">${t("Check chat", "Проверка чата")}</button></div>
-          <div class="actions"><button id="arm">${t("Enable live tips", "Включить отправку")}</button></div>
-          <p id="safety">${t("Test mode spends no tokens. Esc cancels a selection. Switching tabs disables live tips.", "В тесте списаний нет. Esc отменяет выбор. Смена вкладки выключает отправку.")}</p>
+          <div class="actions" id="options"><button id="settings">${t("Profiles", "Профили")}</button><button id="devices">${t("Controllers", "Геймпады")}</button><button id="transfer">${t("Import / export", "Импорт / экспорт")}</button></div>
+          <details id="help">
+            <summary>${t("Controls and safety", "Управление и безопасность")}</summary>
+            <p id="seriesHelp" hidden>${t("Select a row to edit. Press the D-pad or the matching face button to start. The threshold applies to the entire sequence.", "Нажмите строку для настройки. Для запуска нажмите стрелку или соответствующую правую кнопку. Порог действует на сумму всей серии.")}</p>
+            <p id="singleHelp"></p>
+            <p id="switchHelp"></p>
+            <p id="pulseShortcut"></p>
+            <p id="panelHelp"></p>
+            <p id="safety">${t("Test mode spends no tokens. Esc cancels a selection. Switching browser tabs or input methods disables live tips.", "В тесте списаний нет. Esc отменяет выбор. Смена вкладки браузера или способа управления выключает отправку.")}</p>
+          </details>
           <details id="updates" hidden>
             <summary>${t("Updates · ", "Обновления · ")}<strong id="edition"></strong></summary>
-            <p>${t("Stable is the default channel. Beta previews new features. Violentmonkey handles updates.", "Stable - основной канал. Beta - для проверки новых функций. Автообновления выполняет Violentmonkey.")}</p>
+            <p>${t("Violentmonkey updates Stable by default. Check the version before switching channels.", "По умолчанию Violentmonkey обновляет Stable. Перед сменой канала проверьте версию.")}</p>
+            <label id="betaWarning" hidden><input type="checkbox" id="allowBeta"> ${t("Show Beta link. Older builds can lack spending limits and other safeguards. Use only in test mode.", "Показать ссылку Beta. В старых версиях могут отсутствовать лимиты расходов и другие меры защиты. Используйте только тестовый режим.")}</label>
             <p>${t("To switch channels, confirm replacement in the extension and reload room tabs. Keep the script installed.", "Для смены канала подтвердите замену скрипта в расширении и обновите вкладки комнат. Не удаляйте скрипт.")}</p>
             <a id="switchChannel" target="_blank" rel="noopener noreferrer"></a>
           </details>
+          <div class="actions" id="liveBar"><button id="probe">${t("Check chat", "Проверка чата")}</button><button id="arm">${t("Enable live tips", "Включить отправку")}</button></div>
+          <div class="actions" id="runActions"><button id="freeze">${t("Pause", "Пауза")}</button><button id="halt">${t("Stop", "Стоп")}</button></div>
         </section>
         <section id="designer" hidden>
           <h4 id="patternKey"></h4>
@@ -2310,16 +2397,20 @@
           <div class="row"><select id="list" aria-label="${t("Room profile", "Профиль комнаты")}"></select><button id="copy">${t("Copy profile", "Создать копию")}</button></div>
           <p><label>${t("Room name", "Имя комнаты")}<input id="name" maxlength="50" autocomplete="off"></label></p>
           <label>${t("Send without confirmation up to ", "Без подтверждения до ")}<input type="number" min="0" max="999999" id="limit">${t(" tokens", " ток. включительно")}</label>
-          <p>${t("A threshold of 0 requires confirmation every time. A tip of 0 disables that button. D-pad on the left, face button on the right.", "0 в пороге - подтверждать всё. 0 в сумме отключает кнопку. Слева указана стрелка крестовины, справа - кнопка на лицевой панели.")}</p>
+          <p>${t("0 threshold = always confirm. 0 tokens = disabled. Set seconds for pulse. Changing the amount resets seconds.", "Порог 0 - подтверждать всё. Сумма 0 - отключить. Для пульсации укажите время. Изменение суммы сбрасывает время.")}</p>
+          <div id="entryTitles"><span>${t("Key", "Кнопка")}</span><span>${t("Tokens", "Токены")}</span><span>${t("Effect", "Реакция")}</span><span>${t("Sec", "Сек.")}</span></div>
           <div id="entries"></div>
           <footer><div id="error" role="alert"></div>
           <div class="actions"><button id="back">${t("Back", "Назад")}</button><button id="remove">${t("Delete", "Удалить")}</button><button id="save">${t("Save", "Сохранить")}</button></div></footer>
         </section>
       </main>
       <dialog id="livePrompt" aria-labelledby="liveTitle" aria-describedby="liveTerms liveWarning">
+        <div id="liveContext">
         <h3 id="liveTitle"><span id="liveQuestion"></span><span id="liveRoom"></span>?</h3>
         <div id="liveTerms"><span id="liveLimit"></span><span id="liveBudget"></span></div>
+        </div>
         <p id="padPrompt" role="status" hidden></p>
+        <p id="expires" hidden></p>
         <p id="liveWarning"></p>
         <p id="liveExit"></p>
         <div class="actions"><button id="cancelLive" autofocus>${t("Cancel", "Отмена")}</button><button id="confirmLive">${t("Enable", "Включить")}</button></div>
@@ -2351,6 +2442,17 @@
       link.href = beta
         ? "https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js"
         : "https://raw.githubusercontent.com/nd4y/TipPad/develop/TipPad.user.js";
+      $("betaWarning").hidden = beta;
+      link.hidden = !beta;
+      $("allowBeta").onchange = () => {
+        link.hidden = !beta && !$("allowBeta").checked;
+      };
+      $("updates").ontoggle = () => {
+        if (!beta && !$("updates").open) {
+          $("allowBeta").checked = false;
+          link.hidden = true;
+        }
+      };
       $("updates").hidden = false;
       $("updates").addEventListener("click", (event) => {
         if (!event.isTrusted || disposed || busy || room() !== name) {
@@ -2418,6 +2520,22 @@
       return records;
     }
     const recent = (r) => Date.now() - r[2] < 60000;
+    // The site exposes a shared balance, not a transaction ID. An earlier
+    // debit could otherwise be mistaken for the first receipt of a new run.
+    function sequenceHold() {
+      checkSingleBalance();
+      const last = attempts()
+        .filter(recent)
+        .reduce((max, r) => Math.max(max, r[2]), 0);
+      if (!last) return "";
+      const seconds = Math.max(1, Math.ceil((last + 60000 - Date.now()) / 1000));
+      return (
+        t(
+          "Unconfirmed tip. Check your balance. Sequences on hold for up to ",
+          "Списание не подтверждено. Проверьте баланс. Серии заблокированы ещё до ",
+        ) + durationText(seconds)
+      );
+    }
     function repeatWarning(tip, currentAttempt) {
       if (!live || (prefsControl.limit && spent + tip.amount > prefsControl.limit)) return "";
       const match = attempts()
@@ -2541,7 +2659,8 @@
       lastFrame = 0;
     let disposed = false,
       cooldown = 0,
-      snapshot;
+      snapshot,
+      widgetSeen = false;
     let series = false,
       padPulse = false,
       mouse = false,
@@ -2560,7 +2679,7 @@
     const pulseChord = activationGesture(true);
     const stick = pulseStick();
     const prompt = $("livePrompt");
-    let resolvePrompt, padConfirmation;
+    let resolvePrompt, padConfirmation, promptTimer, paymentDeadline;
     const notice = $("notice");
     let noticeUntil = 0,
       transitioned = false;
@@ -2570,9 +2689,41 @@
       room() === name &&
       host.isConnected &&
       view.controlsReady(live && (busy || machine?.pending));
+    // The main panel can be scrolled between the sticky header and
+    // action bar. Bring a gamepad request into that space before accepting it.
+    function priceVisible(reveal = false) {
+      if (main.hidden) return view.hiddenPanel() && view.controlsReady(true);
+      const line = $("status");
+      if (!visible(line)) return false;
+      const bounds = main.getBoundingClientRect();
+      const scale = bounds.width / main.offsetWidth;
+      const top = Math.max(
+        0,
+        root.querySelector("header").getBoundingClientRect().bottom + 6 * scale,
+      );
+      const bar = $(active ? "runActions" : "liveBar").getBoundingClientRect();
+      const bottom = Math.min(
+        innerHeight,
+        bounds.bottom,
+        bar.height ? bar.top - 6 * scale : bounds.bottom,
+      );
+      const box = line.getBoundingClientRect();
+      const inside = (rect) => rect.top >= top - 1 && rect.bottom <= bottom + 1;
+      if (inside(box)) return true;
+      if (reveal && scale > 0 && box.height <= bottom - top + 2) {
+        main.scrollTop += (box.top - top) / scale;
+        return inside(line.getBoundingClientRect());
+      }
+      return false;
+    }
+    const clippedPrice = t(
+      "Cancelled · enlarge the panel to see the full amount",
+      "Отменено · увеличьте область просмотра, чтобы видеть всю сумму",
+    );
     function status(message, sec) {
       const text = message + (sec ? " · " + sec + t(" s", " с") : "");
       if ($("status").textContent !== text) $("status").textContent = text;
+      if (!main.hidden && (machine?.pending || active?.change?.button != null)) priceVisible(true);
       if (!main.hidden || !document.fullscreenElement) return;
       const heading =
         (live ? t("LIVE", "ТОКЕНЫ") : t("TEST", "ТЕСТ")) +
@@ -2623,7 +2774,10 @@
       $("arm").textContent = live
         ? t("Disable live tips", "Выключить отправку")
         : t("Enable live tips", "Включить отправку");
-      if (message) status(message);
+      if (message) {
+        status(message);
+        if (wasLive && !main.hidden && !$("panel").hidden) priceVisible(true);
+      }
     }
     function fullscreenChanged() {
       transitioned = true;
@@ -2665,10 +2819,15 @@
         .querySelectorAll(".entry")
         .forEach((row, i) => {
           row.firstChild.textContent = layout.keys[i % 4];
-          const [num, desc] = row.querySelectorAll("input");
+          const [num, desc, duration] = row.querySelectorAll("input");
           num.ariaLabel =
             layout.banks[Math.floor(i / 4)] + " " + layout.keys[i % 4] + t(", tokens", ", токены");
           desc.ariaLabel = t("Label for ", "Название для ") + num.ariaLabel;
+          duration.ariaLabel =
+            t("Duration in seconds for ", "Длительность в секундах для ") +
+            layout.keys[i % 4] +
+            " · " +
+            layout.banks[Math.floor(i / 4)];
         });
     }
     function labelGrid() {
@@ -2700,7 +2859,15 @@
       const sides = combo(4) + t(" or ", " или ") + combo(5);
       const key = layout.buttons;
       $("pulseShortcut").textContent =
-        key[6] + " + " + key[10] + " / " + key[7] + " + " + key[11] + t(" · 0.8 s", " · 0,8 с");
+        t("Pulse · ", "Пульсация · ") +
+        key[6] +
+        " + " +
+        key[10] +
+        " / " +
+        key[7] +
+        " + " +
+        key[11] +
+        t(" · 0.8 s", " · 0,8 с");
       $("padStartHelp").textContent = "↓ / " + key[0] + t(" · Start", " · Старт");
       $("padEffect").textContent = "← → / " + key[2] + " " + key[1] + t(" · Effect", " · Реакция");
       $("padCount").textContent =
@@ -2794,10 +2961,22 @@
         { ...profile, plans, pulseAction: padPulse ? padAction : null },
         submit,
         status,
-        () => selectMode(!series),
+        () => {
+          if ($("toys").hidden) selectMode(!series);
+        },
         () => layout,
         signal,
         repeatWarning,
+        (tip) => {
+          if (!live) return ""; // Practice never uses the account balance.
+          try {
+            checkBudget(tip.amount);
+            return sequenceHold();
+          } catch (e) {
+            stop(e.message);
+            return e.message;
+          }
+        },
       );
       $("patterns").replaceChildren();
       plans?.forEach((tip, i) => {
@@ -2837,8 +3016,13 @@
             : t(" · single tips", " · одиночные чаевые")),
       );
     }
-    function render() {
+    function render(keepToys = !$("toys").hidden) {
+      renderProfile();
+      if (keepToys) toggleToys(true);
+    }
+    function renderProfile() {
       stop();
+      $("setupRoom").hidden = true;
       $("padPulseTab").hidden = true;
       mouseMenu = null;
       $("autoProfile").hidden = true;
@@ -2865,6 +3049,7 @@
         return;
       }
       profile = profiles.get(name);
+      $("setupRoom").hidden = !!profile || demo;
       $("autoProfile").hidden = !profile?.vibe;
       if (!profile) {
         padPulse = false;
@@ -2877,8 +3062,8 @@
         count.tabIndex = batchCount.tabIndex = 0;
         status(
           t(
-            "No profile for this room. Open Toys or copy a profile.",
-            "Нет профиля для этой комнаты. Откройте «Игрушки» или скопируйте профиль.",
+            "No profile for this room. Open Toys to read a menu or create a profile.",
+            "Нет профиля для этой комнаты. Откройте «Игрушки» для чтения меню или создайте профиль.",
           ),
         );
         return;
@@ -2895,19 +3080,23 @@
       ["", ...layout.keys].forEach(() => cell("b", ""));
       profile.slots.forEach(([amount, label, seconds], i) => {
         if (!(i % 4)) cell("b", "");
-        cell(
+        const button = cell(
           "span",
           amount || "–",
           !amount ? "off" : amount > profile.limit ? "ask" : "free",
-        ).title = label + (seconds ? " · " + seconds + t(" s", " с") : "");
+        );
+        button.title =
+          label +
+          (seconds ? " · " + seconds + t(" s", " с") : "") +
+          (amount > profile.limit ? t(" · confirm", " · с подтверждением") : "");
       });
       labelGrid();
       $("summary").textContent = profile.limit
         ? t("Tips up to ", "До ") +
           tokenCount(profile.limit) +
           t(
-            " go through immediately. Purple amounts require confirmation.",
-            " включительно сразу. Фиолетовые суммы требуют подтверждения.",
+            " without confirmation in LIVE. A lock marks higher amounts.",
+            " включительно без подтверждения при отправке. Замок - для больших сумм.",
           )
         : t("All amounts require confirmation.", "Все суммы требуют подтверждения.");
       $("probe").disabled = false;
@@ -2916,7 +3105,13 @@
         status(t("Test · press a controller button", "Тест · нажмите кнопку геймпада"));
     }
 
+    let dirtyEditor = false;
+    for (const id of ["editor", "designer"])
+      $(id).addEventListener("input", () => {
+        dirtyEditor = true;
+      });
     function edit(key, copy = false) {
+      dirtyEditor = false;
       const p = draft?.proposal || profiles.get(key) || { limit: 0, slots: original };
       $("error").textContent = "";
       $("name").readOnly = !copy;
@@ -2932,19 +3127,31 @@
         }
         const row = document.createElement("div");
         row.className = "entry";
-        row.innerHTML = '<b></b><input type="number" min="0" max="999999"><input maxlength="40">';
-        const [num, desc] = row.querySelectorAll("input");
+        row.innerHTML =
+          '<b></b><input type="number" min="0" max="999999"><input maxlength="40"><input type="number" min="0" max="86400" class="duration">';
+        const [num, desc, duration] = row.querySelectorAll("input");
         num.value = amount;
         desc.value = label;
-        // Assign the accessible names together with the visible labels below.
-        desc.title = seconds ? t("Interval ", "Интервал ") + seconds + t(" s", " с") : "";
+        duration.value = seconds;
+        // Keep edits local to this row and price, including while the
+        // user clears and retypes the amount. New prices start at zero.
+        const times = new Map([[amount, String(seconds)]]);
+        duration.oninput = () => {
+          if (validLimit(num.valueAsNumber)) times.set(num.valueAsNumber, duration.value);
+        };
+        num.oninput = () => {
+          duration.value = times.get(num.valueAsNumber) ?? "0";
+        };
         $("entries").append(row);
       });
       labelEditor();
       main.scrollTop = 0;
       $("entries").scrollTop = 0;
+      $(copy ? "name" : draft ? "limit" : "list").focus({ preventScroll: true });
     }
-    function closeEditor() {
+    function closeEditor(saved = false) {
+      const designOpen = !$("designer").hidden;
+      const goBack = !saved && !$("toys").hidden;
       draft = null;
       $("toyProposal").hidden = true;
       $("list").closest(".row").hidden = $("remove").hidden = false;
@@ -2952,7 +3159,16 @@
       $("view").hidden = $("compact").hidden = $("collapse").hidden = false;
       main.classList.toggle("compact", $("compact").getAttribute("aria-pressed") === "true");
       $("panel").hidden = false;
-      render();
+      render(goBack);
+      const backTo = goBack
+        ? $("toyCreate")
+        : designOpen
+          ? $("patterns").children[editingSlot]
+          : !$("setupRoom").hidden
+            ? $("setupRoom")
+            : $("settings");
+      const fallback = $(goBack ? "toysTab" : mouse ? "mouseTab" : "padTab");
+      (backTo && !backTo.disabled && visible(backTo) ? backTo : fallback).focus();
     }
     function write(key, p) {
       try {
@@ -2967,24 +3183,28 @@
               "Профили изменены в другой вкладке. Откройте настройки заново.",
             ),
           );
-        if (p) latest.set(key, p);
-        else {
-          if (!demo) {
-            if (cachedRooms().has(key)) storeRoom(key, null);
-            ignoredRooms.add(key);
-            if (key === name) {
-              cached = recentMenu = undefined;
-              candidate = "";
-            }
-          }
+        const updates = [];
+        if (p) {
+          latest.set(key, p);
+          configFile({ ...snapshotConfig(), profiles: latest });
+        } else {
+          if (!demo && cachedRooms().has(key)) updates.push(roomUpdate(key, null));
           latest.delete(key);
         }
-        GM_setValue(storage, manualEntries(latest));
+        updates.push([storage, manualEntries(latest), GM_getValue(storage, [])]);
+        saveConfig(updates);
+        if (!p && !demo) {
+          ignoredRooms.add(key);
+          if (key === name) {
+            cached = recentMenu = undefined;
+            candidate = "";
+          }
+        }
         if (draft || (key === name && !p)) {
           changed = false;
           $("menuChanges").hidden = true;
         }
-        closeEditor();
+        closeEditor(true);
       } catch (e) {
         $($("designer").hidden ? "error" : "invalid").textContent = e.message;
       }
@@ -3008,8 +3228,13 @@
       sourceKind = "",
       draft;
     function toggleToys(open) {
+      main.classList.toggle("browsing", open);
       $("toys").hidden = !open;
+      $("padTab").setAttribute("aria-pressed", String(!open && !mouse));
+      $("mouseTab").setAttribute("aria-pressed", String(mouse));
       $("toysTab").setAttribute("aria-pressed", String(open));
+      $("padModes").hidden = open || mouse || !profile;
+      $("mouseModes").hidden = !mouse;
       $("singleTab").setAttribute("aria-pressed", String(!series && !open && !mouse && !padPulse));
       if (!open) $("toyPaste").open = false;
     }
@@ -3078,7 +3303,6 @@
       if (!on) status(t("Test · controller mode", "Тест · управление геймпадом"));
       padKey = undefined;
       main.classList.toggle("mouse", on);
-      $("mouseTab").setAttribute("aria-pressed", String(on));
       $("mousePane").hidden = !on;
       toggleToys(false);
       if (!on) return;
@@ -3098,13 +3322,29 @@
                 ? selected.label + " · " + t("Quick batch", "Пакет")
                 : selected && infinite
                   ? selected.label + " · " + continuousCost(selected.amount)
-                  : t("Choose a timed effect", "Выберите реакцию с таймером")
+                  : selected
+                    ? selected.label +
+                      " · " +
+                      tokenCount(selected.amount) +
+                      " · " +
+                      secondsText(selected.seconds)
+                    : t("Choose a timed effect", "Выберите реакцию с таймером")
               : live
                 ? t("Click an amount to tip", "Нажмите сумму для отправки")
                 : t("Click an amount to preview", "Нажмите сумму для проверки")),
       );
     }
     click("mouseTab", () => switchMouse(true));
+    click("padTab", () => {
+      if (busy || active || (arming && !live) || (!mouse && $("toys").hidden)) return;
+      if (mouse) switchMouse(false);
+      else stop();
+      if (profile) selectMode(false);
+      else {
+        toggleToys(false);
+        status(t("No profile for this room", "Нет профиля для этой комнаты"));
+      }
+    });
     for (const [tab, next] of [
       ["onceTab", false],
       ["pulseTab", true],
@@ -3129,12 +3369,13 @@
     function updatePulse() {
       const shown = (padPulse || (mouse && pulse)) && !!selected;
       $("pulseControls").hidden = !shown;
-      $("batchToggle").hidden = !shown;
+      $("pulseModes").hidden = !shown;
+      $("pulseTimed").setAttribute("aria-pressed", String(!batch && !infinite));
       $("batchShortcut").hidden = !padPulse;
       $("batchToggle").setAttribute("aria-pressed", String(batch));
       if (!shown) return;
       const { amount, seconds } = selected;
-      $("pulseTiming").hidden = $("pulseInfinite").hidden = $("tiltHelp").hidden = batch;
+      $("pulseTiming").hidden = $("tiltHelp").hidden = batch;
       $("pulseInfinite").setAttribute("aria-pressed", String(infinite));
       $("countLabel").hidden = infinite || batch;
       $("batchLabel").hidden = !batch;
@@ -3245,6 +3486,9 @@
     }
     const toggleBatch = () => togglePulseMode(true);
     const toggleInfinite = () => togglePulseMode(false);
+    $("pulseTimed").onclick = (e) => {
+      if (trustedMouse(e) && (batch || infinite)) togglePulseMode(batch);
+    };
     $("batchToggle").onclick = (e) => {
       if (trustedMouse(e)) toggleBatch();
     };
@@ -3294,7 +3538,7 @@
       updatePulse();
       if (active) return;
       if (padPulse) showPulse();
-      else if (mouse && (infinite || batch)) mouseStatus();
+      else if (mouse) mouseStatus();
     }
     function padAction(index) {
       if (!index) return pulsePlan(selected);
@@ -3335,6 +3579,22 @@
       updatePulse();
       if (!active) showPulse();
     }
+    function showMoreEffects() {
+      const grid = $("mouseGrid");
+      const info = $("moreEffects");
+      info.hidden = !grid.clientHeight || grid.scrollHeight <= grid.clientHeight + 1;
+      if (info.hidden) return;
+      const more = grid.scrollTop + grid.clientHeight < grid.scrollHeight - 1;
+      const label =
+        (more ? "↓ " : "↑ ") +
+        t("Scroll for more effects", "Ещё реакции при прокрутке") +
+        " · " +
+        rules.length;
+      if (info.textContent !== label) info.textContent = label;
+    }
+    const gridObserver = new ResizeObserver(showMoreEffects);
+    gridObserver.observe($("mouseGrid"));
+    $("mouseGrid").onscroll = showMoreEffects;
     function drawReactionButtons() {
       $("padPulseTab").hidden = !profile || (!padPulse && !rules.some((r) => r.seconds));
       if (!mouse && !padPulse) return;
@@ -3346,7 +3606,7 @@
       $("pulseTab").setAttribute("aria-pressed", String(pulse));
       const timed = rules.filter((r) => r.seconds > 0);
       if (!timed.includes(selected)) {
-        selected = timed[0];
+        selected = timed.find((r) => selected && sameRules([r], [selected])) ?? timed[0];
         carriedTicks = 0;
       }
       const grid = $("mouseGrid");
@@ -3416,6 +3676,14 @@
                       "Один клик - одни чаевые. Проверьте сумму.",
                     );
       updatePulse();
+      const picked = grid.querySelector('[aria-pressed="true"]');
+      if (
+        picked &&
+        (picked.offsetTop < grid.scrollTop ||
+          picked.offsetTop + picked.offsetHeight > grid.scrollTop + grid.clientHeight)
+      )
+        grid.scrollTop = picked.offsetTop;
+      showMoreEffects();
     }
     function trustedMouse(event) {
       return (
@@ -3432,7 +3700,7 @@
         visible(event.currentTarget)
       );
     }
-    $("mousePane").addEventListener("keydown", (e) => {
+    root.addEventListener("keydown", (e) => {
       if (e.repeat && e.target.matches("button")) e.preventDefault();
     });
     $("startPulse").onclick = (e) => {
@@ -3449,7 +3717,11 @@
         if (epoch !== ticket || !rules.includes(rule)) return;
         if (!live) return void submit(tip);
         checkBudget(tip.amount);
-        if (pulse) checkAutoTip();
+        if (pulse) {
+          checkAutoTip();
+          const hold = sequenceHold();
+          if (hold) return status(hold);
+        }
         const warning = repeatWarning(tip);
         const needsConfirmation = !!(
           tip.batch ||
@@ -3663,13 +3935,17 @@
           render();
           return;
         }
-        storeRoom(name, recentMenu);
-        cached = recentMenu;
-        if (!profile || different) {
-          const keepToys = !$("toys").hidden;
-          render();
-          if (keepToys) toggleToys(true);
+        const update = roomUpdate(name, recentMenu);
+        if (recentMenu) {
+          const settings = snapshotConfig();
+          const manual = new Map(manualEntries(settings.profiles));
+          for (const [key, entry] of update[1])
+            if (!manual.has(key)) manual.set(key, automaticProfile(entry, settings.autoLimit));
+          configFile({ ...settings, profiles: manual });
         }
+        saveConfig([update]);
+        cached = recentMenu;
+        if (!profile || different) render();
       } catch {
         saveFailed = true;
       }
@@ -3678,11 +3954,12 @@
     function refreshToys() {
       const now = Date.now();
       const oldDiff = $("menuDiff").firstChild;
+      const previewing = !live && !arming && !active && !busy && !machine?.pending;
       const eligible = !demo && receiver(name);
       const chat = eligible ? readChatMenu(now) : { rules: [] };
-      const context = eligible ? roomWidget() : null;
-      const widget = context ? widgetMenu(name, context) : null;
-      displayAutoTip(context && runningAutoTip(name, context));
+      const contexts = eligible ? roomWidgets() : { roots: [], widgets: [] };
+      const widget = widgetMenu(name, contexts);
+      displayAutoTip(runningAutoTip(name, contexts));
       observeWidget(widget, now);
       const memory = recentMenu || cached;
       const widgetRules =
@@ -3799,7 +4076,8 @@
         lastAutomatic = automatic;
       }
       const key = JSON.stringify([sourceKind === "cache" ? "widget" : sourceKind, next]);
-      if (key !== menuId) {
+      const newMenu = key !== menuId;
+      if (newMenu) {
         if ((mouse || padPulse) && (live || arming || active || machine?.pending))
           stop(t("Menu changed · check the amounts", "Меню изменилось · проверьте суммы"));
         estimated = null;
@@ -3818,6 +4096,12 @@
       if ((deviceState === "off" || deviceState === "loading") && estimated?.real) estimated = null;
       lastDevice = deviceState;
       const warning = [
+        widget && !widget.complete && !widget.loading && !widget.offline
+          ? t(
+              "Incomplete menu. Check the room before sending.",
+              "Меню неполное. Проверьте комнату перед отправкой.",
+            )
+          : "",
         saveFailed
           ? t(
               "VibeMate menu could not be saved. Check storage.",
@@ -3854,16 +4138,24 @@
         status(t("Menu changed · ", "Меню изменилось · ") + change.textContent);
       drawRules();
       drawReactionButtons();
+      if (newMenu && previewing && !$("panel").hidden && !view.hiddenPanel()) {
+        if (padPulse) showPulse();
+        else if (mouse) mouseStatus();
+      }
       updateClock();
     }
     click("toysTab", () => {
       if (busy || active) return;
       if (mouse) switchMouse(false);
       const open = $("toys").hidden;
-      if (arming && !live) stop();
-      if ((series || padPulse) && profile) selectMode(false);
+      // Entering or leaving the menu invalidates even a held button.
+      // Gamepad presses here can only preview single tips.
+      stop();
+      if (profile) selectMode(false);
       toggleToys(open);
       refreshToys();
+      if (open) status(t("Test · preview effects only", "Тест · только просмотр реакций"));
+      else if (!profile) status(t("No profile for this room", "Нет профиля для этой комнаты"));
     });
     $("toyPaste").ontoggle = () => {
       if ($("toyPaste").open)
@@ -3919,7 +4211,11 @@
         slots: menuSlots(rules),
       };
       if (!valid(proposal)) return;
-      draft = { proposal, key: menuId };
+      draft = {
+        proposal,
+        key: menuId,
+        fromWidget: sourceKind === "widget" || sourceKind === "cache",
+      };
       $("toyPaste").open = false;
       $("panel").hidden = $("view").hidden = $("compact").hidden = $("collapse").hidden = true;
       $("editor").hidden = false;
@@ -3941,6 +4237,7 @@
     });
     function design(i) {
       stop();
+      dirtyEditor = false;
       editingSlot = i;
       const item = patternsFor(profile, name)[i];
       main.classList.remove("compact");
@@ -3954,6 +4251,7 @@
       $("erase").disabled = !item;
       preview();
       main.scrollTop = 0;
+      $("patternName").focus({ preventScroll: true });
     }
     function preview() {
       const pattern = {
@@ -4015,7 +4313,7 @@
         if (mouse) switchMouse(false);
         selectMode(next);
       });
-    click("settings", () => {
+    function openProfiles(create = false) {
       stop();
       try {
         profiles = load();
@@ -4028,8 +4326,10 @@
       $("editor").hidden = false;
       $("list").replaceChildren(...[...profiles.keys()].map((key) => new Option(key, key)));
       $("list").value = profiles.has(name) ? name : starter;
-      edit($("list").value);
-    });
+      edit($("list").value, create);
+    }
+    click("settings", () => openProfiles());
+    click("setupRoom", () => openProfiles(true));
     $("list").onchange = () => edit($("list").value);
     click("copy", () => edit($("list").value, true));
     click("back", closeEditor);
@@ -4050,7 +4350,13 @@
       }
       if (draft) {
         refreshToys();
-        if (draft.key !== menuId || key !== name) {
+        const current = draft.fromWidget ? widgetMenu(name) : null;
+        if (
+          draft.key !== menuId ||
+          key !== name ||
+          (current &&
+            (!current.complete || current.onlyCommands || !sameRules(current.rules, rules)))
+        ) {
           $("error").textContent = t(
             "Menu changed. Reopen the preview.",
             "Меню изменилось. Откройте просмотр заново.",
@@ -4061,14 +4367,9 @@
       const base = draft?.proposal || profiles.get($("list").value);
       const slots = [...$("entries").children]
         .filter((el) => el.matches(".entry"))
-        .map((row, i) => {
-          const [num, desc] = row.querySelectorAll("input");
-          const [old, label, seconds] = base.slots[i];
-          return [
-            num.valueAsNumber,
-            desc.value.trim(),
-            old === num.valueAsNumber && label === desc.value.trim() ? seconds : 0,
-          ];
+        .map((row) => {
+          const [num, desc, duration] = row.querySelectorAll("input");
+          return [num.valueAsNumber, desc.value.trim(), duration.valueAsNumber];
         });
       const p = {
         limit: $("limit").valueAsNumber,
@@ -4077,8 +4378,8 @@
       };
       if (!valid(p)) {
         $("error").textContent = t(
-          "Use whole numbers from 0 to 999999 for the amounts and threshold.",
-          "Нужны целые суммы и порог от 0 до 999999.",
+          "Use whole amounts and thresholds from 0 to 999999 and durations from 0 to 86400 s.",
+          "Укажите целые суммы и порог от 0 до 999999, длительность от 0 до 86400 с.",
         );
         return;
       }
@@ -4187,7 +4488,7 @@
         profiles: load(autoLimit),
         controls: loadControls(),
         layout: preference(GM_getValue(layoutKey, "auto")),
-        panel: GM_getValue("panelView.v1", view.current()),
+        panel: { ...defaultView, ...GM_getValue("panelView.v1", view.current()) },
       };
     }
     click("transfer", () => {
@@ -4465,14 +4766,14 @@
       }
       return null;
     }
-    const effects = { request: [85, 0.6], confirm: [145, 1], stop: [260, 0.8], test: [180, 1] };
+    const cues = { request: [85, 0.6], confirm: [145, 1], stop: [260, 0.8], test: [180, 1] };
     async function vibrate(pad, event) {
       try {
         if (!pad?.connected || !compatible(pad) || !whole(prefsControl.strength, 100)) return false;
         if (event !== "test" && prefsControl[event] !== true) return false;
         const play = rumble(pad);
         if (!play) return false;
-        const [duration, factor] = effects[event];
+        const [duration, factor] = cues[event];
         const result = await play((prefsControl.strength / 100) * factor, duration);
         return result === "complete" || result === true;
       } catch {
@@ -4723,18 +5024,30 @@
       return JSON.stringify(prefsControl) === JSON.stringify(loadControls());
     }
     function unchanged() {
-      if ((mouse || padPulse) && !reactionMenuReady()) return false;
+      const needsMenu = mouse || padPulse || profile?.vibe;
+      const widget = needsMenu ? widgetMenu(name) : null;
+      // A new activation may use a saved menu. Do not silently downgrade
+      // an existing approval from an observed widget to cached amounts.
+      if (widget) widgetSeen = true;
+      else if (needsMenu && widgetSeen) return false;
+      if ((mouse || padPulse) && !reactionMenuReady(widget)) return false;
       if (profile?.vibe) {
-        const widget = widgetMenu(name);
         if (
-          (widget?.rules.length || widget?.onlyCommands) &&
-          JSON.stringify(menuSlots(widget.rules)) !== JSON.stringify(profile.slots)
+          widget &&
+          (!widget.complete ||
+            widget.onlyCommands ||
+            widget.offline ||
+            JSON.stringify(menuSlots(widget.rules)) !== JSON.stringify(profile.slots))
         )
           return false;
       }
       return sameControls() && snapshot === JSON.stringify(load().get(name));
     }
-    function reactionMenuReady() {
+    function sameRules(left, right) {
+      const values = (rows) => JSON.stringify(rows.map((r) => [r.amount, r.label, r.seconds]));
+      return values(left) === values(right);
+    }
+    function reactionMenuReady(current = widgetMenu(name)) {
       if (
         !rules.length ||
         (padPulse && !selected) ||
@@ -4743,18 +5056,27 @@
         (mouse && !view.canArm())
       )
         return false;
-      const current = widgetMenu(name);
       if (current && (!current.complete || current.offline || current.onlyCommands)) return false;
       if (current?.rules.length) {
         if (sourceKind === "manual") {
-          // A pasted subset may describe a range. Never use a price or
-          // duration contradicted by the current room's widget.
-          if (rules.some((r) => ruleAt(current.rules, r.amount)?.seconds !== r.seconds))
+          // Pasted ranges can use aliases (Low/Gentle) but cannot substitute
+          // a different reaction at the same price and duration.
+          const canonical = (label) =>
+            label.startsWith("Random")
+              ? label
+              : (effects.find(([, pattern]) => pattern.test(label))?.[0] ?? label);
+          if (
+            rules.some((r) => {
+              const offered = ruleAt(current.rules, r.amount);
+              return (
+                !offered ||
+                offered.seconds !== r.seconds ||
+                canonical(offered.label) !== canonical(r.label)
+              );
+            })
+          )
             return false;
-        } else {
-          const values = (rows) => JSON.stringify(rows.map((r) => [r.amount, r.label, r.seconds]));
-          if (values(current.rules) !== values(rules)) return false;
-        }
+        } else if (!sameRules(current.rules, rules)) return false;
       }
       return true;
     }
@@ -4770,17 +5092,30 @@
     function finishPrompt(accepted) {
       const resolve = resolvePrompt;
       if (!resolve) return;
+      clearInterval(promptTimer);
       padConfirmation = undefined;
       resolvePrompt = undefined;
       if (prompt.open) prompt.close();
-      resolve(accepted);
+      resolve(accepted && (!paymentDeadline || performance.now() < paymentDeadline));
+      paymentDeadline = 0;
     }
     click("cancelLive", () => finishPrompt(false));
     const canActivate = (fromPad) =>
       view.canArm() || (fromPad && view.hiddenPanel() && view.controlsReady());
-    click("confirmLive", () =>
-      finishPrompt(prompt.open && visible(prompt) && canActivate(!!padConfirmation) && focused()),
-    );
+    function termsVisible(last) {
+      const dialog = prompt.getBoundingClientRect();
+      const top = $("liveTitle").getBoundingClientRect().top;
+      const bottom = $(last).getBoundingClientRect().bottom;
+      return top >= Math.max(0, dialog.top) && bottom <= Math.min(innerHeight, dialog.bottom);
+    }
+    click("confirmLive", () => {
+      if (!termsVisible("liveTerms")) {
+        prompt.scrollTop = 0;
+        $("cancelLive").focus({ preventScroll: true });
+        return;
+      }
+      finishPrompt(prompt.open && visible(prompt) && canActivate(!!padConfirmation) && focused());
+    });
     prompt.oncancel = (e) => {
       e.preventDefault();
       finishPrompt(false);
@@ -4790,11 +5125,7 @@
     };
     function confirmOnPad(now, pad) {
       // A controller must never confirm a scrolled-out recipient or threshold.
-      const dialog = prompt.getBoundingClientRect();
-      const top = $("liveTitle").getBoundingClientRect().top;
-      const bottom = $("padPrompt").getBoundingClientRect().bottom;
-      if (top < Math.max(0, dialog.top) || bottom > Math.min(innerHeight, dialog.bottom))
-        return abort();
+      if (!termsVisible("padPrompt")) return abort();
       const { step, bumper, start } = padConfirmation;
       const state = step(now, pad.buttons);
       if (state === "cancel") return stop(t("Activation cancelled", "Включение отменено"));
@@ -4841,15 +5172,17 @@
             : t(" The threshold applies to the full sequence.", " Порог действует на всю серию.");
       $("liveExit").textContent = mouse
         ? t(
-            "Press Esc or switch tabs to turn off live tips.",
-            "Нажмите Esc или смените вкладку, чтобы выключить отправку.",
+            "Press Esc or switch browser tabs to turn off live tips.",
+            "Нажмите Esc или смените вкладку браузера, чтобы выключить отправку.",
           )
         : t(
-            "Double-click a stick or switch tabs to turn off live tips.",
-            "Дважды нажмите стик или смените вкладку, чтобы выключить отправку.",
+            "Double-click a stick or switch browser tabs to turn off live tips.",
+            "Дважды нажмите стик или смените вкладку браузера, чтобы выключить отправку.",
           );
       $("confirmLive").textContent = payment ? t("Send", "Отправить") : t("Enable", "Включить");
       $("confirmLive").disabled = payment;
+      $("liveExit").hidden = payment;
+      $("expires").hidden = !payment;
       $("liveRoom").textContent = name;
       $("liveLimit").textContent = limit;
       $("liveBudget").textContent = $("budget").textContent;
@@ -4865,17 +5198,23 @@
       return new Promise((resolve) => {
         resolvePrompt = resolve;
         if (payment) {
-          setTimeout(() => {
-            if (resolvePrompt === resolve) $("confirmLive").disabled = false;
-          }, 400);
-          setTimeout(() => {
-            if (resolvePrompt === resolve) finishPrompt(false);
-          }, 10000);
+          const start = performance.now();
+          paymentDeadline = start + 10000;
+          const tick = () => {
+            const elapsed = performance.now() - start;
+            if (elapsed >= 10000) return finishPrompt(false);
+            $("confirmLive").disabled = elapsed < 400;
+            const label =
+              t("Cancels in ", "Отмена через ") + durationText(Math.ceil((10000 - elapsed) / 1000));
+            if ($("expires").textContent !== label) $("expires").textContent = label;
+          };
+          tick();
+          promptTimer = setInterval(tick, 100);
         }
       });
     }
     async function toggleLive(bumper) {
-      if (demo || name === starter || !canActivate(!!bumper)) return;
+      if (demo || name === starter || !$("toys").hidden || !canActivate(!!bumper)) return;
       $("updates").open = false;
       if (live) return stop(t("Live tips disabled", "Отправка выключена"));
       if (arming) return;
@@ -4894,12 +5233,16 @@
             ),
           );
         snapshot = JSON.stringify(profile);
+        widgetSeen = false;
         refreshBudget();
         if (prefsControl.limit && spent >= prefsControl.limit)
           return status(
             t("Session limit reached · open Session", "Лимит исчерпан · откройте «Сеанс»"),
           );
-        if (!unchanged()) return render();
+        if (!unchanged()) {
+          render();
+          return status(t("Check the updated menu and settings", "Проверьте меню и настройки"));
+        }
         const ticket = epoch,
           key = padKey,
           total = spent,
@@ -4913,11 +5256,15 @@
             );
           }
         }
-        const limit = profile.limit
-          ? t("No confirmation for tips up to ", "Сразу до ") +
-            tokenCount(profile.limit) +
-            t(".", " включительно.")
-          : t("Every amount requires confirmation.", "Каждая сумма требует подтверждения.");
+        const fixedApproval = (padPulse || (mouse && pulse)) && (infinite || batch);
+        const limit = fixedApproval
+          ? $("pulseCost").textContent +
+            t(" · Always confirm the start.", " · Запуск всегда с подтверждением.")
+          : profile.limit
+            ? t("No confirmation for tips up to ", "Сразу до ") +
+              tokenCount(profile.limit) +
+              t(".", " включительно.")
+            : t("Every amount requires confirmation.", "Каждая сумма требует подтверждения.");
         const chat = inspectChat();
         if (!(await askToEnable(limit, bumper)) || disposed || ticket !== epoch) return;
         await session.exclusive(() => {
@@ -5066,6 +5413,7 @@
       if (!change || active !== run || run.tip.menu !== menuId) return;
       const elapsed = performance.now() - change.since;
       if (elapsed < 400 || elapsed >= 7000) return;
+      if (change.button !== null && !priceVisible()) return stop(clippedPrice);
       checkBudget(change.rule.amount);
       run.approved.add(change.rule.amount);
       run.change = null;
@@ -5164,6 +5512,7 @@
       active = run;
       busy = true;
       main.classList.add("running");
+      main.scrollTop = 0;
       $("run").hidden = false;
       drawSwitcher(run);
       $("progress").hidden = !!tip.infinite;
@@ -5397,7 +5746,11 @@
       if (live) {
         try {
           checkBudget(tip.amount);
-          if (tip.steps) checkAutoTip();
+          if (tip.steps) {
+            checkAutoTip();
+            const hold = sequenceHold();
+            if (hold) return status(hold);
+          }
           if (
             held === null &&
             !confirmed &&
@@ -5497,7 +5850,24 @@
       stop(t("Test · controls reset", "Тест · управление сброшено"));
     };
     const cancel = (e) => {
-      if (e.key === "Escape") abort();
+      if (e.key === "Escape") {
+        const dialog = prompt.open || $("config").open;
+        abort();
+        if (dialog || !e.isTrusted || e.repeat || main.hidden) return;
+        if (!$("diagnostics").hidden) setDiagnostics(false);
+        else if (!$("sessionEditor").hidden) {
+          if (!$("saveSession").disabled) closeSession();
+        } else if (!$("appearance").hidden) {
+          view.settings(false);
+          $("view").focus();
+        } else if (!$("editor").hidden || !$("designer").hidden) {
+          if (dirtyEditor) $($("editor").hidden ? "discard" : "back").focus();
+          else closeEditor();
+        } else if ($("toyPaste").open) {
+          $("toyPaste").open = false;
+          $("toyPaste").querySelector("summary").focus();
+        }
+      }
       if (
         e.isTrusted &&
         !e.repeat &&
@@ -5616,7 +5986,8 @@
               .filter(Boolean)
               .join(" + ") || t("ready", "готов"));
         if ($("device").textContent !== info) $("device").textContent = info;
-        const controlsAvailable = !busy && profile && !$("toyPaste").open && view.canArm();
+        $("device").classList.toggle("issue", !pad);
+        const controlsAvailable = !busy && profile && $("toys").hidden && view.canArm();
         $("arm").disabled =
           !live && (arming || (mouse ? !rules.length : !pad) || !controlsAvailable);
         $("probe").disabled = live || !controlsAvailable;
@@ -5625,7 +5996,12 @@
         const available = canRead && now >= cooldown;
         const canToggle = canRead && usable(true);
         const ready = available && canToggle;
-        const padInput = ready && machine && !machine.pending && !main.classList.contains("mini");
+        const padInput =
+          ready &&
+          machine &&
+          !machine.pending &&
+          $("toys").hidden &&
+          !main.classList.contains("mini");
         if (padPulse && pad && (active?.tip.pulse || padInput)) tuneStick(now, pad);
         else stick.reset();
         if (!padInput) pulseChord.reset();
@@ -5660,6 +6036,7 @@
           live ||
           demo ||
           name === starter ||
+          !$("toys").hidden ||
           !machine ||
           machine.pending ||
           main.classList.contains("mini") ||
@@ -5706,7 +6083,8 @@
             );
           else if (focused() && pad.buttons.some((b) => b.pressed))
             status(t("Leave the input field or dialog", "Выйдите из поля ввода или диалога"));
-        } else machine.step(now, pad.buttons);
+        } else if (live && machine.pending && !priceVisible(true)) stop(clippedPrice);
+        else machine.step(now, pad.buttons);
         main.classList.toggle("attention", Boolean(machine?.pending || busy || now < cooldown));
       } catch {
         stop(t("Cannot access the Gamepad API or chat", "Нет доступа к Gamepad API или чату"));
@@ -5721,7 +6099,7 @@
           estimated = null;
           rules = [];
           menuId = lastTable = "";
-          if (mouse || padPulse) {
+          if (mouse || padPulse || profile?.vibe) {
             stop(t("Menu unavailable", "Меню недоступно"));
             drawReactionButtons();
           }
@@ -5747,6 +6125,7 @@
     requestAnimationFrame(frame);
     return () => {
       clearInterval(menuTimer);
+      gridObserver.disconnect();
       disposed = true;
       stop();
       view.dispose();

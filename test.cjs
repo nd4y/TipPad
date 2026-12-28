@@ -786,7 +786,7 @@ async function browserTest() {
     await page.click("#halt");
     // Let the cancelled step leave the playback loop before switching inputs.
     await page.waitForTimeout(150);
-    await page.click("#singleTab");
+    await page.click("#padTab");
     await page.click('[data-layout="ps"]');
     await page.click("#seriesTab");
     assert.equal(await page.locator(".card").count(), 4);
@@ -1309,7 +1309,8 @@ async function panelBrowser({ page, key, arm, tap, sent, openFixture }) {
   await opacity(1);
   await page.click("#compact");
   assert.equal(await page.textContent("#mode"), "ТОКЕНЫ");
-  assert(await page.isHidden("#grid"));
+  assert(await page.isVisible("#grid"));
+  assert(await page.isHidden("#options"));
   await page.click("#collapse");
   await practice();
   assert(await page.isVisible("main.mini"));
@@ -1329,7 +1330,8 @@ async function panelBrowser({ page, key, arm, tap, sent, openFixture }) {
   await corner("tr");
   await page.click("#collapse");
   await practice();
-  assert(await page.isHidden("#grid"));
+  assert(await page.isVisible("#grid"));
+  assert(await page.isHidden("#options"));
   await page.click("#compact");
   assert(await page.isVisible("#grid"));
   await leave();
@@ -1410,6 +1412,11 @@ async function updateBrowser(page) {
       code === stable ? betaURL : stableURL,
     );
     assert.equal(await page.getAttribute("#switchChannel", "rel"), "noopener noreferrer");
+    if (code === stable) {
+      assert(await page.isHidden("#switchChannel"));
+      await page.check("#allowBeta");
+    }
+    assert(await page.isVisible("#switchChannel"));
     assert.equal(await page.innerText("#mode"), "ТЕСТ");
     assert.equal(await page.getAttribute('[data-layout="ps"]', "aria-pressed"), "true");
     assert.equal(await page.locator("#grid span").count(), 12);
@@ -1508,7 +1515,9 @@ async function layoutBrowser({ page, key, tap, arm, sent, status, shot }) {
   await page.click("#back");
   await key([], 300);
   assert.equal((await labels())[1], "↓ ×");
+  await page.click("#help summary");
   assert.match(await page.innerText("#switchHelp"), /L3 или R3/);
+  await page.click("#help summary");
   await shot("ps");
   await key([7]);
   await key([7, 0]);
@@ -1582,6 +1591,9 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
     window.behavior = "ok";
     window.sent = [];
     window.times = [];
+    // The single-tip fixture had no balance. Finish its uncertainty window
+    // before introducing our own ambiguous cross-room case.
+    for (const record of window.attempts || []) record[2] -= 61000;
     window.onChatTip = (value) => {
       times.push(performance.now());
       if (behavior !== "stall")
@@ -1659,7 +1671,18 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   assert.match(await status(), /Тест завершён/);
   assert.deepEqual(await sent(), []);
   await key([], 1000);
+  await page.evaluate(() => (window.attempts ??= []).push(["other_room", 2, Date.now()]));
   await arm();
+  await tap(0);
+  assert.match(await status(), /Списание не подтверждено.*Серии заблокированы/);
+  assert.deepEqual(
+    await sent(),
+    [],
+    "an unresolved charge in another room holds the shared balance",
+  );
+  await page.evaluate(() => {
+    window.attempts.at(-1)[2] -= 61000;
+  });
   await tap(0);
   assert.deepEqual(await sent(), ["2"]);
   await key([5]);
@@ -1725,21 +1748,27 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await key([], 1200);
   assert.equal((await sent()).length, 8);
   await page.evaluate(() => (saved[1][1].limit = 15));
-  const confirmUncertainSeries = async () => {
-    assert.match(await status(), /Не подтверждено 2 ток.*Серия.*9 ток/);
+  const expireAttempt = () =>
+    page.evaluate(() => {
+      for (const record of window.attempts) record[2] -= 61000;
+    });
+  const checkUncertainSeries = async () => {
+    assert.match(await status(), /Списание не подтверждено.*Серии заблокированы/);
     const before = await sent();
     await key([5]);
     await key([]);
     await key([5], 1150);
-    assert.deepEqual(await sent(), before, "wait for release even when repeating a small sequence");
     await key([], 350);
+    assert.deepEqual(await sent(), before, "confirmation cannot resolve an ambiguous balance");
+    await expireAttempt();
+    await tap();
   };
   for (const mode of ["extra", "stall", "open"]) {
     await page.evaluate((b) => (window.behavior = b), mode);
     const before = (await sent()).length;
     await arm();
     await tap();
-    if (mode !== "extra") await confirmUncertainSeries();
+    if (mode !== "extra") await checkUncertainSeries();
     await key([], mode === "stall" ? 5350 : 1100);
     assert.equal((await sent()).length, before + 1, mode);
     assert.equal(await page.innerText("#mode"), "ТЕСТ", mode);
@@ -1752,7 +1781,7 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await page.evaluate(() => (window.behavior = "stall"));
   await arm();
   await tap();
-  await confirmUncertainSeries();
+  await checkUncertainSeries();
   await key([4]);
   await key([], 100);
   assert.match(await status(), /Пауза · Проверяем баланс/);
@@ -1780,6 +1809,7 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   assert.equal(await page.innerText("#mode"), "ТЕСТ", "cancel while acquiring the session lock");
   await page.evaluate(() => (window.behavior = "ok"));
   const previous = (await sent()).length;
+  await expireAttempt();
   await arm();
   await tap(1);
   await key([5]);
@@ -1790,7 +1820,6 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   assert.equal((await sent()).length, previous);
   await arm();
   await tap();
-  await confirmUncertainSeries();
   await page.evaluate(
     () =>
       (document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "another_room"),
@@ -1802,9 +1831,11 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
     document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "sample_room";
     setBalance(500);
   });
+  // The balance could have been read just before the room change.
+  // Isolate this layout test from any unresolved receipt left by that interruption.
+  await expireAttempt();
   await arm();
   await tap();
-  await confirmUncertainSeries();
   const switchButton = page.locator('[data-layout="xbox"]');
   const target = await switchButton.boundingBox();
   await page.mouse.move(target.x + 8, target.y + 8);
