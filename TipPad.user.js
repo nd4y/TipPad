@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.16.0
+// @version      1.17.0
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Mouse and gamepad tips, adjustable pulses and sequences. Starts in test mode.
@@ -135,9 +135,23 @@
     p.patterns ?? (key === starter ? examples : [null, null, null, null]);
   const tokenCount = (amount) => amount + t(amount === 1 ? " token" : " tokens", " ток.");
   const tipCount = (count) => count + t(count === 1 ? " tip" : " tips", " шт.");
+  const continuousCost = (amount) => "∞ · " + tokenCount(amount) + t(" per tip", " за шаг");
   const describe = (tip) =>
-    (tip.steps ? t("Sequence ×", "Серия ×") + tip.steps.length + " · " : "") +
-    tokenCount(tip.amount);
+    tip.infinite
+      ? continuousCost(tip.amount) +
+        (tip.live
+          ? tip.remaining === null
+            ? t(" · No spending limit", " · Без лимита расходов")
+            : t(" · Remaining ", " · Осталось ") + tokenCount(tip.remaining)
+          : "")
+      : (tip.steps ? t("Sequence ×", "Серия ×") + tip.steps.length + " · " : "") +
+        tokenCount(tip.amount);
+  // An open-ended pulse reuses one step. Never enqueue future clicks.
+  function* sequenceSteps(tip) {
+    if (tip.infinite) {
+      for (;;) yield tip.steps[0];
+    } else yield* tip.steps;
+  }
   const durationText = (s) =>
     s < 60
       ? s + t(" s", " с")
@@ -224,7 +238,9 @@
         else if (now - (neutral ??= now) >= 120) phase = "ready";
         return;
       }
-      if (pending && now >= deadline)
+      // Holding the count button only changes a setting on release.
+      // Keep payment selection and confirmation deadlines unchanged.
+      if (pending && !pending.onHold && now >= deadline)
         return reset(t("Timed out · cancelled", "Время вышло · отменено"));
       if (phase === "switch") {
         if (!n && now - since <= 300) return reset(); // Possible first panel click.
@@ -286,6 +302,8 @@
       if (phase === "release") {
         if (down.some((i) => i !== button && i !== modifier)) return cancel();
         if (n) {
+          if (pending.onHold && now - since >= 800)
+            show(t("Release to toggle ∞", "Отпустите для переключения ∞"));
           if (!down.includes(button)) phase = "releaseMod";
           return;
         }
@@ -297,12 +315,13 @@
         }
         if (now - since < 25) return cancel();
         if (pending.adjust) {
-          const { adjust } = pending;
+          const adjust = pending.onHold && now - since >= 800 ? pending.onHold : pending.adjust;
           reset();
           return adjust();
         }
         warning = repeatWarning(pending);
-        if (!warning && pending.amount <= profile.limit) return finish();
+        if (!warning && (pending.infinite ? !pending.live : pending.amount <= profile.limit))
+          return finish();
         since = now;
         deadline = now + 7000;
         phase = "clear";
@@ -1974,7 +1993,7 @@
         .running #panel>:is(#toyWarning,#toyClock):not([hidden]){display:block}
         #tabs button[aria-pressed=true]{color:#f7f2ff;border-color:#785ba2;background:#3b2c54}
         .mouse #panel>:is(#layouts,#grid,#patterns,#device,#singleHelp,#switchHelp,#seriesHelp,#panelHelp),
-        .mouse #panel:has(#pulseTab[aria-pressed=true])>#toyClock,
+        .mouse #panel:has(#pulseTab[aria-pressed=true])>:is(#toyClock,#summary),
         .mouse #pauseHelp,.running #mousePane>:not(#pulseControls),
         .running #pulseControls>:is(#pulseActions,#pulseCost){display:none}
         .padPulse.running #panel>#toyClock:not([hidden]){display:none}
@@ -1984,7 +2003,7 @@
         #padPulseTab:hover,#padPulseTab[aria-pressed=true]{border-color:#65b5a2;background:#153431;color:#a2f5df}
         #panel:has(#toys:not([hidden])) #padPulseTab,.mouse #padPulseTab,
         .padPulse :is(#mouseModes,#startPulse,#summary,#singleHelp,#switchHelp,#toyClock){display:none}
-        #padStartHelp{font-size:13px;font-weight:650;color:#a2f5df}
+        #padStartHelp{font-size:13px;font-weight:650;color:#a2f5df;text-align:right;white-space:nowrap;flex:auto}
         #padGuide{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;
           font-size:13px;line-height:1.55;margin-bottom:7px;color:#d9d4e9}
         .padPulse #pulseCount{width:42px;text-align:center;border:0;background:#343049;padding:4px;
@@ -2015,7 +2034,10 @@
         #pulseInfo,#pulseCost{font-size:13px;margin:6px 0 0;color:#e4defa}
         #pulseCost{color:#a1efdb;font-weight:650}
         #pulseActions{margin-top:9px}
+        #countLabel{flex:none;white-space:nowrap}
         #pulseCount{width:63px;margin-left:4px;padding:6px}
+        #pulseInfinite{flex:none;min-width:48px;font-size:23px;line-height:1;padding:5px 10px}
+        #pulseInfinite[aria-pressed=true]{flex:1;color:#a2f5df;background:#153431;border-color:#65b5a2}
         #startPulse{flex:1;background:#5e389b;border-color:#9673c8}
         .live #startPulse{background:#733b2c;border-color:#d9977b}
         .compact #mouseGrid button{padding-block:5px}
@@ -2201,7 +2223,8 @@
               <p id="pulseInfo"></p>
               <p id="pulseCost"></p>
               <div class="row" id="pulseActions">
-                <label>${t("Tips", "Чаевых")} <input id="pulseCount" type="number" min="2" max="100" step="1" value="5"></label>
+                <label id="countLabel">${t("Tips", "Чаевых")} <input id="pulseCount" type="number" min="2" max="100" step="1" value="5"></label>
+                <button id="pulseInfinite" aria-pressed="false" aria-label="${t("Continuous pulse", "Бесконечная пульсация")}" title="${t("Pulse until stopped or out of tokens", "До остановки или исчерпания лимита или баланса")}">∞</button>
                 <span id="padStartHelp" hidden></span>
                 <button id="startPulse">${t("Start", "Старт")}</button>
               </div>
@@ -2488,6 +2511,7 @@
       padPulse = false,
       mouse = false,
       pulse = false,
+      infinite = false,
       selected,
       mouseMenu,
       gapRatio = 0.2,
@@ -2547,8 +2571,9 @@
           message +=
             t(" · steps ", " · шагов ") +
             active.done +
-            "/" +
-            active.tip.steps.length +
+            (active.tip.infinite
+              ? " · " + tokenCount(active.spent)
+              : "/" + active.tip.steps.length) +
             (active.awaiting
               ? t(" · check the last charge", " · проверьте последнее списание")
               : "");
@@ -2641,7 +2666,8 @@
         key[6] + " + " + key[10] + " / " + key[7] + " + " + key[11] + t(" · 0.8 s", " · 0,8 с");
       $("padStartHelp").textContent = "↓ / " + key[0] + t(" · Start", " · Старт");
       $("padEffect").textContent = "← → / " + key[2] + " " + key[1] + t(" · Effect", " · Реакция");
-      $("padCount").textContent = "↑ / " + key[3] + t(" · Count", " · Количество");
+      $("padCount").textContent =
+        "↑ / " + key[3] + t(" · Count · 0.8 s → ∞", " · Число · 0,8 с → ∞");
       $("panelHelp").textContent =
         (demo || name === starter
           ? ""
@@ -3023,7 +3049,9 @@
           (!rules.length
             ? t("Open Toys to add a menu", "Добавьте меню в «Игрушках»")
             : pulse
-              ? t("Choose a timed effect", "Выберите реакцию с таймером")
+              ? selected && infinite
+                ? selected.label + " · " + continuousCost(selected.amount)
+                : t("Choose a timed effect", "Выберите реакцию с таймером")
               : live
                 ? t("Click an amount to tip", "Нажмите сумму для отправки")
                 : t("Click an amount to preview", "Нажмите сумму для проверки")),
@@ -3060,7 +3088,9 @@
       const rest = gap.valueAsNumber / 10;
       const cycle = seconds + rest;
       const n = count.valueAsNumber;
-      const valid = whole(n, 100) && n >= 2;
+      const valid = infinite || (whole(n, 100) && n >= 2);
+      $("pulseInfinite").setAttribute("aria-pressed", String(infinite));
+      $("countLabel").hidden = infinite;
       $("gapValue").textContent = secondsText(rest);
       gap.setAttribute("aria-valuetext", secondsText(rest));
       $("gapScale").textContent = numeric(0.1) + " - " + secondsText(Number(gap.max) / 10);
@@ -3074,14 +3104,17 @@
         " · ≈ " +
         numeric((60 * amount) / cycle) +
         t(" tk/min", " ток/мин");
-      $("pulseCost").textContent = valid
-        ? amount +
-          " × " +
-          n +
-          " = " +
-          tokenCount(amount * n) +
-          (amount * n > (profile?.limit ?? 0) ? t(" · confirm", " · с подтверждением") : "")
-        : t("Choose 2-100 tips", "Выберите от 2 до 100 чаевых");
+      $("pulseCost").textContent = infinite
+        ? continuousCost(amount) +
+          t(" · Until stopped or limit reached", " · До остановки или лимита")
+        : valid
+          ? amount +
+            " × " +
+            n +
+            " = " +
+            tokenCount(amount * n) +
+            (amount * n > (profile?.limit ?? 0) ? t(" · confirm", " · с подтверждением") : "")
+          : t("Choose 2-100 tips", "Выберите от 2 до 100 чаевых");
       $("startPulse").disabled = !valid;
       if (active?.tip.pulse && active.sentAt !== undefined && !active.sending) {
         const previous = active.interval;
@@ -3114,15 +3147,27 @@
       status(
         selected.label +
           " · " +
-          selected.amount +
-          " × " +
-          count.valueAsNumber +
-          " = " +
-          tokenCount(selected.amount * count.valueAsNumber) +
+          (infinite
+            ? continuousCost(selected.amount)
+            : selected.amount +
+              " × " +
+              count.valueAsNumber +
+              " = " +
+              tokenCount(selected.amount * count.valueAsNumber)) +
           " · " +
           gapText(),
       );
     }
+    function toggleInfinite() {
+      if (!selected || active || busy || machine?.pending || resolvePrompt) return;
+      infinite = !infinite;
+      updatePulse();
+      if (padPulse) showPulse();
+      else if (mouse) mouseStatus();
+    }
+    $("pulseInfinite").onclick = (e) => {
+      if (trustedMouse(e)) toggleInfinite();
+    };
     function togglePadPulse() {
       if (!profile || busy || active || mouse || resolvePrompt || machine?.pending) return;
       selectMode(false, !padPulse);
@@ -3130,10 +3175,13 @@
     }
     click("padPulseTab", togglePadPulse);
     function pulsePlan(rule) {
-      const n = count.valueAsNumber;
-      if (!rule?.seconds || !whole(n, 100) || n < 2) return;
+      const n = infinite ? 1 : count.valueAsNumber;
+      if (!rule?.seconds || (!infinite && (!whole(n, 100) || n < 2))) return;
       return {
         label: rule.label,
+        infinite,
+        live,
+        remaining: prefsControl.limit ? Math.max(0, prefsControl.limit - spent) : null,
         amount: rule.amount * n,
         steps: Array.from({ length: n }, () => ({ amount: rule.amount })),
         pulse: true,
@@ -3151,13 +3199,16 @@
       }
       updatePulse();
       if (padPulse) showPulse();
+      else if (mouse && infinite) mouseStatus();
     }
     function padAction(index) {
       if (!index) return pulsePlan(selected);
       return {
+        onHold: index === 3 ? toggleInfinite : null,
         adjust: () => {
           if (!selected) return status(noTimedEffect);
           if (index === 3) {
+            if (infinite) return toggleInfinite();
             const picks = [2, 5, 10, 20, 50, 100];
             count.value = picks.find((n) => n > count.valueAsNumber) ?? picks[0];
             updatePulse();
@@ -3292,13 +3343,15 @@
         checkBudget(tip.amount);
         if (pulse) checkAutoTip();
         const warning = repeatWarning(tip);
-        if (warning || tip.amount > profile.limit) {
+        const needsConfirmation = !!(tip.infinite || warning || tip.amount > profile.limit);
+        if (needsConfirmation) {
           const details =
             warning +
             label +
             " · " +
-            (pulse ? amount + " × " + tip.steps.length + " = " : "") +
-            tokenCount(tip.amount) +
+            (tip.infinite
+              ? describe(tip)
+              : (pulse ? amount + " × " + tip.steps.length + " = " : "") + tokenCount(tip.amount)) +
             (pulse ? " · " + $("pulseInfo").textContent : "");
           signal("request");
           if (!(await askToEnable(details, null, true))) return;
@@ -3307,7 +3360,7 @@
           if (ticket !== epoch || !rules.includes(rule)) return;
         }
         if (!live || ticket !== epoch) return;
-        void submit(tip, null, !!(warning || tip.amount > profile.limit));
+        void submit(tip, null, needsConfirmation);
       } catch (e) {
         stop(e.message);
       }
@@ -4652,13 +4705,25 @@
         : t("Enable real tips for ", "Включить реальные чаевые для ");
       $("liveWarning").textContent = mouse
         ? t(
-            "TipPad sends /tip in public chat. The threshold applies to the full sequence. Only mouse controls are active.",
-            "TipPad отправляет /tip в общий чат. Порог действует на всю серию. Геймпад отключён.",
+            "TipPad sends /tip in public chat. Only mouse controls are active.",
+            "TipPad отправляет /tip в общий чат. Геймпад отключён.",
           )
         : t(
-            "TipPad sends /tip in public chat. The threshold applies to the full sequence. The controller stays active with the panel hidden in fullscreen.",
-            "TipPad отправляет /tip в общий чат. Порог действует на всю серию. В полном экране геймпад работает и при скрытой панели.",
+            "TipPad sends /tip in public chat. The controller stays active with the panel hidden in fullscreen.",
+            "TipPad отправляет /tip в общий чат. В полном экране геймпад работает и при скрытой панели.",
           );
+      $("liveWarning").textContent +=
+        infinite && (padPulse || (mouse && pulse))
+          ? prefsControl.limit
+            ? t(
+                " ∞ repeats until you stop or the session limit or balance runs out.",
+                " ∞ работает до остановки, исчерпания лимита сеанса или баланса.",
+              )
+            : t(
+                " ∞ can spend your entire balance unless you stop it.",
+                " Без лимита ∞ может израсходовать весь баланс.",
+              )
+          : t(" The threshold applies to the full sequence.", " Порог действует на всю серию.");
       $("liveExit").textContent = mouse
         ? t(
             "Press Esc or switch tabs to turn off live tips.",
@@ -4851,6 +4916,7 @@
       busy = true;
       main.classList.add("running");
       $("run").hidden = false;
+      $("progress").hidden = !!tip.infinite;
       $("progress").max = tip.steps.length;
       $("progress").value = 0;
       $("freeze").textContent = t("Pause", "Пауза");
@@ -4881,6 +4947,7 @@
       const showRun = (text) => {
         status(
           (run.real ? "" : t("Test · ", "Тест · ")) +
+            (tip.infinite ? "∞ · " : "") +
             tip.label +
             " · " +
             text +
@@ -4889,23 +4956,35 @@
         const summary =
           t("Steps ", "Шагов ") +
           run.done +
-          "/" +
-          tip.steps.length +
+          (tip.infinite ? " / ∞" : "/" + tip.steps.length) +
           " · " +
-          run.spent +
-          t(" of ", " из ") +
-          tokenCount(tip.amount) +
+          (tip.infinite
+            ? tokenCount(run.spent)
+            : run.spent + t(" of ", " из ") + tokenCount(tip.amount)) +
           (run.real ? "" : t(" · no charge", " · без списаний"));
         if ($("remaining").textContent !== summary) $("remaining").textContent = summary;
       };
       try {
         guard();
         let expected = run.real ? balance() : tip.amount;
-        if (expected < tip.amount)
+        if (!tip.infinite && expected < tip.amount)
           throw Error(
             t("Insufficient tokens for the full sequence", "Недостаточно токенов на всю серию"),
           );
-        for (const step of tip.steps) {
+        for (const step of sequenceSteps(tip)) {
+          // Check again as soon as the previous debit is confirmed, even
+          // when paused. accountAttempt also checks immediately before send.
+          if (tip.infinite && run.real) {
+            if (prefsControl.limit && prefsControl.limit - spent < step.amount)
+              return stop(
+                t("Session limit · remaining ", "Лимит сеанса · осталось ") +
+                  tokenCount(prefsControl.limit - spent),
+              );
+            if (expected < step.amount)
+              return stop(
+                t("Insufficient balance for the next tip", "Не хватает баланса на следующий шаг"),
+              );
+          }
           // No queued timeouts. A paused, stalled or cancelled run cannot catch up.
           for (;;) {
             guard();
@@ -4969,9 +5048,10 @@
             matchedAttempt(run.record);
             run.awaiting = false;
           }
-          expected -= step.amount;
+          if (run.real) expected -= step.amount;
           run.spent += step.amount;
-          $("progress").value = ++run.done;
+          run.done++;
+          if (!tip.infinite) $("progress").value = run.done;
         }
         active = null;
         main.classList.remove("running");
@@ -4995,7 +5075,9 @@
         tip.pulse &&
         (tip.rule !== selected ||
           tip.menu !== menuId ||
-          tip.steps.length !== count.valueAsNumber ||
+          tip.live !== live ||
+          tip.infinite !== infinite ||
+          (!tip.infinite && tip.steps.length !== count.valueAsNumber) ||
           tip.interval !== pulseInterval())
       )
         return stop(
@@ -5005,7 +5087,11 @@
         try {
           checkBudget(tip.amount);
           if (tip.steps) checkAutoTip();
-          if (held === null && !confirmed && (tip.amount > profile.limit || repeatWarning(tip)))
+          if (
+            held === null &&
+            !confirmed &&
+            (tip.infinite || tip.amount > profile.limit || repeatWarning(tip))
+          )
             return stop(t("Check the previous attempt", "Проверьте предыдущую попытку"));
         } catch (e) {
           return stop(e.message);
