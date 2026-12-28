@@ -16,11 +16,37 @@ The change takes effect immediately. Violentmonkey saves it for all rooms. In th
 2. Open the link to the other channel there or use a link above. Confirm replacement in Violentmonkey, including when returning to an older Stable. A normal update check only installs newer versions.
 3. Keep the existing script installed so the same profile and button settings remain available. Reload all room tabs and check **TEST**, the version, the recipient and the amounts. To check for new versions now, use the update command in Violentmonkey.
 
+## Mouse controls
+
+Select **Mouse** in the full panel or **Mini**. TipPad 1.15.0 accepts clicks without a controller and ignores controller input while you use this tab. Switching between mouse and controller returns you to **TEST**. For fullscreen video, enable **Show in fullscreen player** in **Panel settings** first.
+
+![Mouse panel in Mini with a selected reaction, gap and total cost](../images/mouse-en.png)
+
+Check the buttons against the room's [toy menu](#toys) or saved profile. Try **Single tip** in **TEST** by clicking a reaction. For real tips, check the [room profile](#choose-a-room-profile), then [enable live tips](#check-chat-and-enable-live-tips). In **LIVE**, clicking a reaction in **Single tip** can spend tokens immediately.
+
+### Set the rhythm
+
+1. Choose **Pulse** and select a reaction with a fixed duration. **Random** and **Random time** have no reliable duration for this mode.
+2. Adjust **Gap after effect** in 0.1-second steps. The initial gap is 20% of the reaction duration. Choosing a different duration keeps the same proportion within the slider's range. Expand the range for longer breaks.
+3. Under **Tips**, enter the number of tips from 2 to 100 (default 5). Check the estimated pace and total before selecting **Start**. Five tips of 2 tokens cost 10 tokens. The threshold and session limit apply to the **full 10 tokens**.
+4. Adjust the gap during the run, or select **Pause**, **Resume** or **Stop**. If TipPad has already started typing a chat command (about 70 ms before sending), the new gap takes effect on the next cycle. Stopping cannot reverse a tip already attempted. These settings are temporary.
+
+| Reaction | Default gap | Normal range | Extended range | Default interval between sends |
+| -------- | ----------- | ------------ | -------------- | ------------------------------ |
+| 1 s      | 0.2 s       | 0.1-1 s      | 0.1-5 s        | 1.2 s                          |
+| 5 s      | 1 s         | 0.1-5 s      | 0.1-25 s       | 6 s                            |
+
+For longer effects the normal range caps at 60 seconds and the extended range at 300 seconds. If entering fullscreen hides the panel, TipPad disables live mouse tips.
+
+**The target interval is the reaction duration plus the gap.** For a one-second reaction, a 0.5-second gap means a tip every 1.5 seconds. TipPad counts from the previous click on the chat send button. It waits for the expected balance decrease before sending again. A late step shifts the schedule forward. TipPad never sends extra tips to catch up.
+
+Network delays and the room's queue can change the actual gap. TipPad cannot measure when the toy starts or stops. A reported disconnect, a menu change or a visible VibeMate **Auto Tip** run stops live pulses. If the balance check fails, check your account before [trying again](#confirm-or-cancel).
+
 ## Check the controller in practice mode
 
 Connect one compatible controller. The browser must report `mapping="standard"` and at least 16 buttons for it. TipPad ignores Keychron and other unsupported devices. You can leave a Keychron Link receiver plugged in even if the browser lists it as a joystick.
 
-If the browser reports two compatible controllers, sending stays disabled. Disconnect the extra controller, then press and release a button on the remaining one in **TEST**. Check the room profile if the panel shows no tip amounts.
+If the browser reports two compatible controllers, controller input stays disabled. Disconnect the extra controller, then press and release a button on the remaining one in **TEST**. Check the room profile if the panel shows no tip amounts.
 
 Open **Controllers** to see the devices reported by the browser, which one TipPad selected and why others were skipped. Press and release a button to check its label. To test the motors, first set a strength above 0 in **Session**, then select **Test vibration** in **Controllers**. Support depends on the controller, connection and browser.
 
@@ -58,7 +84,7 @@ Violentmonkey remembers the position, scale, idle opacity, fullscreen visibility
 
 ## Fullscreen player
 
-**You can still spend tokens while the panel is hidden.** Live sending stays on when you enter or leave fullscreen, even if the browser expands just the video. Switching from **TEST** to **LIVE** still requires your confirmation.
+**With a controller, you can still spend tokens while the panel is hidden.** To use [Mouse](#mouse-controls), keep the panel visible. Live sending stays on when you enter or leave fullscreen, even if the browser expands just the video. Switching from **TEST** to **LIVE** still requires your confirmation.
 
 1. In **Panel settings**, choose whether to show TipPad in fullscreen. [Check chat](#check-chat-and-enable-live-tips) in the room first. You can enable live tips before going fullscreen, select **Enable live tips** on a visible panel or [use the controller](#enable-live-tips-with-one-hand) with the panel hidden. Wait for a visible confirmation dialog. If the panel is collapsed to **+**, expand it first.
 2. Release all controller buttons. Use the player's fullscreen button. F11 changes the browser window. When the panel is hidden, a short prompt shows the mode, amount and any required confirmation.
@@ -69,7 +95,7 @@ Entering or leaving fullscreen stops the current sequence and cancels pending re
 
 If the switch interrupts command entry or a balance check, TipPad turns off live sending. If the outcome is unclear, check your balance on the site. TipPad never retries automatically.
 
-Keep the room tab focused and the same controller connected. TipPad still needs to verify the recipient and identify the public chat controls. If the player hides required controls, exit fullscreen and check the room, chat and sending mode.
+Keep the room tab focused. If using a controller, keep it connected. TipPad still needs to verify the recipient and identify the public chat controls. If the player hides required controls, exit fullscreen and check the room, chat and sending mode.
 
 ## Choose a room profile
 
@@ -115,7 +141,7 @@ Open **Toys** to see which single tips match a room's reaction menu. You can vie
 
 **Controller buttons still trigger single tips in this view.** Check the button labels next to each reaction. Try them in **TEST** first. In **LIVE**, a press can spend tokens under the usual confirmation rules.
 
-TipPad 1.14.0 compares confirmed menus as they change, including when you revisit a room with a saved VibeMate menu. **Menu changed** shows **previous → current**. Check the current button labels before tipping. If automatic assignments change, TipPad turns off **LIVE**. Manually saved assignments stay in place.
+TipPad compares confirmed menus as they change, including when you revisit a room with a saved VibeMate menu. **Menu changed** shows **previous → current**. Check the current button labels before tipping. If automatic assignments change, TipPad turns off **LIVE**. Manually saved assignments stay in place.
 
 ### Where the menu comes from
 
@@ -158,7 +184,7 @@ TipPad uses the [Chaturbate chat command](https://support.chaturbate.com/hc/en-u
 
 1. In **TEST**, open the room's public chat. Leave the message box empty and move focus out of it. Select **Check chat**. This checks the controls without typing or sending anything.
 2. Select **Enable live tips** or [use the controller](#enable-live-tips-with-one-hand). Check the recipient, room confirmation threshold and session limit in the dialog. With the pointer, select **Enable** to proceed or **Cancel** to stay in **TEST**. Switching modes or losing focus cancels a pending request.
-3. Look for **LIVE** before using the controller to spend tokens. Leave public chat open and the input empty between tips.
+3. Look for **LIVE** before spending tokens. Leave public chat open and the input empty between tips.
 
 TipPad stops if you have a draft, private messaging is active, it cannot identify a single set of public chat controls or another script changes the command before sending. Save your draft elsewhere if needed. Return to public chat and repeat **Check chat**. If the result of a previous attempt is unclear, check your balance first.
 
@@ -241,11 +267,13 @@ Try both sides in **TEST** first. [Enable live tips](#check-chat-and-enable-live
 
 ## Confirm or cancel
 
-In **LIVE**, TipPad checks the amount of a single tip or the total cost of a sequence. The session limit always applies. Amounts up to and including the room threshold normally go through on release.
+In **LIVE**, TipPad checks the amount of a single tip or the total cost of a sequence, including a **Pulse** run. The session limit always applies. Amounts up to and including the room threshold normally go through on a click or controller button release.
 
 **For 60 seconds after an uncertain attempt, repeating the same amount in that room requires confirmation**, even below the threshold. This includes starting a sequence with a step of that amount. TipPad treats an attempt as uncertain if it clicks the chat send button but cannot verify the exact balance decrease, including when the balance is unavailable or an error occurs after the click. Check your balance first. TipPad never retries automatically.
 
-When a prompt appears, tap one shoulder button (LB/RB or L1/R1) for 40-400 ms, release for 65-900 ms and hold the same button for one second. Complete the gesture within seven seconds. For a sequence, release within two seconds after confirmation.
+In **Mouse**, check the recipient and amount in the confirmation dialog, then confirm or cancel with the mouse. If a previous charge is uncertain, check the site balance first.
+
+With a controller, tap one shoulder button (LB/RB or L1/R1) for 40-400 ms, release for 65-900 ms and hold the same button for one second. Complete the gesture within seven seconds. For a sequence, release within two seconds after confirmation.
 
 Switching tabs, losing focus or disconnecting the controller turns off live sending. Esc does the same when TipPad receives the key. See [Floating panel](#floating-panel) for the effects of moving, resizing and collapsing the panel.
 

@@ -1,0 +1,361 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { chromium } = require("playwright");
+const { version } = require("./package.json");
+
+// Only this synthetic room exists. The chat records click times separately
+// from its delayed balance updates, so the test can distinguish the two.
+function fixture({
+  version,
+  language = "en",
+  limit = 100,
+  delay = 250,
+  noAPI = false,
+  empty = false,
+}) {
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function () {
+    return attach.call(this, { mode: "open" });
+  };
+  navigator.getGamepads = noAPI ? undefined : () => [];
+  const slots = [
+    [2, "Low", 1],
+    [15, "Medium", 5],
+    [50, "High", 10],
+    [44, "Random 1-4", 0],
+    [88, "Wave", 15],
+    [100, "Intense", 20],
+    ...Array.from({ length: 6 }, () => [0, "", 0]),
+  ];
+  const data = {
+    "language.v1": language,
+    "panelView.v1": { fullscreen: true },
+    "roomProfiles.v1": empty ? [] : [["sample_room", { limit: 15, slots }]],
+    "controls.v1": { limit, strength: 0, request: true, confirm: true, stop: true },
+  };
+  window.GM_info = { script: { version } };
+  window.GM_getValue = (key, fallback) => structuredClone(data[key] ?? fallback);
+  window.GM_setValue = (key, value) => (data[key] = structuredClone(value));
+  window.sends = [];
+  window.inputs = [];
+  const field = document.querySelector("textarea");
+  const balance = document.querySelector('[data-testid="header-token-balance"]');
+  field.oninput = () => window.inputs.push(field.value);
+  document.querySelector('[data-testid="send-button"]').onclick = () => {
+    if (!/^\/tip [1-9]\d*$/.test(field.value)) throw Error("Unexpected chat command");
+    const amount = Number(field.value.slice(5));
+    const receipt = { amount, time: performance.now(), reserved: GM_getValue("sessionSpend.v1") };
+    window.sends.push(receipt);
+    field.value = "";
+    field.focus();
+    if (delay !== null)
+      setTimeout(
+        () => {
+          receipt.updated = performance.now();
+          balance.textContent = parseInt(balance.textContent, 10) - amount + " tokens";
+        },
+        Array.isArray(delay) ? delay[window.sends.length - 1] : delay,
+      );
+  };
+}
+
+async function run(page) {
+  const url = "https://fixture.invalid/sample_room/";
+  await page.route("**/*", (route) =>
+    route.request().url() === url
+      ? route.fulfill({
+          contentType: "text/html",
+          body:
+            '<span data-testid="roomSubject-roomName">sample_room</span>' +
+            '<span data-testid="header-token-balance">500 tokens</span>' +
+            '<div class="ChatTabContents"><div class="inputDiv">' +
+            '<textarea data-testid="chat-input"></textarea>' +
+            '<button data-testid="send-button" type="button">Send</button></div></div>',
+        })
+      : route.abort(),
+  );
+  const load = async (options = {}) => {
+    await page.goto(url);
+    await page.evaluate(fixture, { version, ...options });
+    await page.addScriptTag({ path: path.join(__dirname, "TipPad.user.js") });
+    await page.click("#mouseTab");
+  };
+  const arm = async () => {
+    await page.click("#arm");
+    await page.click("#confirmLive");
+    await page.locator("#mode").filter({ hasText: "LIVE" }).waitFor();
+  };
+  const untouched = async () =>
+    assert.deepEqual(
+      await page.evaluate(() => [window.inputs, window.sends, GM_getValue("sessionSpend.v1", 0)]),
+      [[], [], 0],
+    );
+  const sends = () => page.evaluate(() => window.sends);
+  const amount = (n) => page.locator('#mouseGrid button[data-amount="' + n + '"]');
+  const gap = page.locator("#gap");
+  const pulse = async () => {
+    await page.click("#pulseTab");
+    await amount(2).click();
+  };
+  const shot = async (file) => {
+    if (!process.env.TIPPAD_SHOTS) return;
+    await page.mouse.move(0, 0);
+    await page.locator("main").screenshot({ path: path.join(process.env.TIPPAD_SHOTS, file) });
+  };
+
+  await load({ language: "ru" });
+  await page.click("#compact");
+  await pulse();
+  await shot("mouse.png");
+  await untouched();
+
+  await load();
+  await amount(2).click();
+  assert.match(await page.innerText("#status"), /2 tokens/);
+  await page.click("#compact");
+  await pulse();
+  assert.equal(await page.inputValue("#pulseCount"), "5");
+  assert((await amount(44).isHidden()) || (await amount(44).isDisabled()));
+  assert.equal(await gap.getAttribute("min"), "1");
+  assert.equal(await gap.getAttribute("max"), "10");
+  await shot("mouse-en.png");
+  await page.check("#wideGap");
+  assert.equal(await gap.getAttribute("max"), "50");
+  await page.uncheck("#wideGap");
+  await amount(15).click();
+  assert.equal(await gap.getAttribute("max"), "50");
+  assert.equal(await gap.inputValue(), "10");
+  await page.check("#wideGap");
+  assert.equal(await gap.getAttribute("max"), "250");
+  await page.uncheck("#wideGap");
+  await amount(2).click();
+  await gap.press("Home");
+  await gap.press("ArrowRight");
+  assert.equal(await gap.inputValue(), "2");
+  assert.match(await page.innerText("#pulseInfo"), /1\.2/);
+  await page.fill("#pulseCount", "2");
+  await page.click("#startPulse");
+  await page.waitForSelector("#run");
+  await page.waitForSelector("#run", { state: "hidden" });
+  await untouched();
+  await page.setViewportSize({ width: 320, height: 560 });
+  assert(await page.locator("main").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.setViewportSize({ width: 1050, height: 900 });
+
+  // Only trusted input may submit. A missing gamepad API cannot prevent mouse use.
+  await load({ noAPI: true, delay: null });
+  await arm();
+  await amount(2).evaluate((el) => el.click());
+  await page.waitForTimeout(140);
+  await untouched();
+  await amount(2).click();
+  await page.waitForFunction(() => window.sends.length === 1);
+  assert.equal((await sends())[0].amount, 2);
+  await page.waitForTimeout(900);
+  await amount(2).click();
+  await page.waitForSelector("#livePrompt");
+  assert.match(await page.innerText("#livePrompt"), /Unconfirmed/);
+  await page.click("#cancelLive");
+  assert.equal((await sends()).length, 1);
+
+  await load();
+  await arm();
+  await amount(50).click();
+  await page.waitForSelector("#livePrompt");
+  assert.match(await page.innerText("#livePrompt"), /50/);
+  await untouched();
+  await page.click("#confirmLive");
+  await page.waitForFunction(() => window.sends.length === 1);
+  assert.equal((await sends())[0].reserved, 50);
+
+  // Both the session limit and the confirmation threshold apply to the sum.
+  await load({ limit: 5 });
+  await pulse();
+  await page.fill("#pulseCount", "3");
+  await arm();
+  if (await page.isEnabled("#startPulse")) await page.click("#startPulse");
+  await page.waitForTimeout(220);
+  assert(await page.isHidden("#run"));
+  await untouched();
+
+  await load();
+  await pulse();
+  await arm();
+  await page.fill("#pulseCount", "8");
+  assert.match(await page.innerText("#pulseCost"), /\b16\b/);
+  await page.click("#startPulse");
+  await page.waitForSelector("#livePrompt");
+  assert.match(await page.innerText("#livePrompt"), /16/);
+  await untouched();
+  await page.click("#cancelLive");
+  await untouched();
+  await page.click("#startPulse");
+  await page.click("#confirmLive");
+  await page.waitForFunction(() => window.sends.length === 1);
+  await page.click("#halt");
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert.equal((await sends())[0].amount, 2);
+
+  await load();
+  await arm();
+  await page.click("#singleTab");
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert(await page.isHidden("#mousePane"));
+  await untouched();
+
+  await load();
+  await pulse();
+  await arm();
+  await page.evaluate(() => document.documentElement.requestFullscreen());
+  await page.waitForFunction(() => document.fullscreenElement);
+  await page.waitForTimeout(240);
+  await page.click("#startPulse");
+  await page.waitForFunction(() => window.sends.length === 1);
+  await page.click("#halt");
+  await page.evaluate(() => document.exitFullscreen());
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert.equal((await sends()).length, 1);
+
+  // A late balance signal pushes the next two deadlines forward. It must
+  // never cause back-to-back chat clicks to catch up with the original plan.
+  await load({ delay: [1550, 100, 100] });
+  await pulse();
+  await gap.press("Home");
+  await page.fill("#pulseCount", "3");
+  await arm();
+  await page.click("#startPulse");
+  await page.waitForFunction(() => window.sends[2]?.updated);
+  const [delayed, next, last] = await sends();
+  assert(next.time >= delayed.updated);
+  assert(last.time - next.time >= 1090);
+  console.log(
+    "Slow receipt, next two intervals (ms)",
+    Math.round(next.time - delayed.time),
+    Math.round(last.time - next.time),
+  );
+
+  // Start without a manual profile. Pick the hidden widget's exact amounts,
+  // reject an unreadable replacement even if the cached menu is still present.
+  async function widgetRoom() {
+    await load({ empty: true });
+    await page.evaluate(() => {
+      const root = document.body
+        .appendChild(document.createElement("lvs-content-ui"))
+        .attachShadow({ mode: "open" });
+      root.innerHTML =
+        '<section class="tip-widget" hidden><div class="tip-widget__title"><b>sample_room</b></div>' +
+        '<span class="tip-widget__toy-status">Lush3</span>' +
+        '<div class="tip-widget__rule"><b class="tip-widget__rule-main">3</b><span class="tip-widget__rule-sub">Gentle · 1s</span></div></section>';
+    });
+    await page.waitForSelector("#autoProfile");
+    await page.click("#pulseTab");
+    await amount(3).click();
+    await arm();
+    await page.click("#startPulse");
+    await page.waitForFunction(() => window.sends.length === 1);
+  }
+  await widgetRoom();
+  await page.evaluate(() => {
+    const widget = document.querySelector("lvs-content-ui").shadowRoot.querySelector(".tip-widget");
+    widget.insertAdjacentHTML(
+      "afterend",
+      '<section class="auto-tip-floating">Auto Tip Running</section>',
+    );
+  });
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert.equal((await sends()).length, 1);
+  await widgetRoom();
+  await page
+    .locator("lvs-content-ui .tip-widget__rule-sub")
+    .evaluate((el) => (el.textContent = "?"));
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert.deepEqual(
+    (await sends()).map((s) => s.amount),
+    [3],
+  );
+
+  await widgetRoom();
+  await page.evaluate(() => {
+    const widget = document.querySelector("lvs-content-ui").shadowRoot.querySelector(".tip-widget");
+    widget.insertAdjacentHTML(
+      "beforeend",
+      '<p class="tip-widget__room-empty">Model has no toy connected</p>',
+    );
+  });
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert.equal((await sends()).length, 1);
+
+  await load();
+  await pulse();
+  await arm();
+  await page.click("#startPulse");
+  await page.waitForFunction(() => window.sends.length === 1);
+  await page.click("#freeze");
+  await gap.press("End");
+  await page.waitForTimeout(1250);
+  assert.equal((await sends()).length, 1);
+  await page.click("#freeze");
+  await page.waitForFunction(() => window.sends.length === 2);
+  await page.keyboard.press("Escape");
+  await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+  assert.equal((await sends()).length, 2);
+
+  await load();
+  await pulse();
+  await gap.press("Home");
+  await arm();
+  await page.click("#startPulse");
+  await page.waitForFunction(() => window.sends.length === 2);
+  await gap.press("End");
+  assert.equal(await gap.inputValue(), "10");
+  await page.waitForFunction(() => window.sends[2]?.updated);
+  const [first, second, third] = await sends();
+  assert(first.updated - first.time >= 240);
+  const fast = second.time - first.time;
+  const slow = third.time - second.time;
+  assert(fast >= 1090 && fast < 1320, "Expected 1 s + 0.1 s, got " + fast + " ms");
+  assert(slow >= 1990 && slow < 2250, "Expected 1 s + 1 s, got " + slow + " ms");
+  assert(await page.isVisible("#freeze"));
+  await page.click("#halt");
+  await page.waitForSelector("#run", { state: "hidden" });
+  await page.waitForTimeout(2050);
+  assert.deepEqual(
+    (await sends()).map((r) => [r.amount, r.reserved]),
+    [
+      [2, 2],
+      [2, 4],
+      [2, 6],
+    ],
+  );
+  assert.equal(await page.inputValue("textarea[data-testid=chat-input]"), "");
+  console.log(
+    "Pulse intervals with a 250 ms receipt delay (ms)",
+    Math.round(fast),
+    Math.round(slow),
+  );
+}
+
+async function test() {
+  const browser = await chromium.launch({ executablePath: process.env.TIPPAD_BROWSER });
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1050, height: 900 },
+      serviceWorkers: "block",
+    });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await run(page);
+    assert.deepEqual(errors, []);
+    console.log("Mouse tips, pulse pacing, confirmation, budget and stop passed");
+  } finally {
+    await browser.close();
+  }
+}
+
+test().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
