@@ -39,7 +39,7 @@ assert.throws(() => stamp(src.replace("// @updateURL", "// @downloadURL"), "1.3.
 console.log("Stable/Beta metadata, versions and shared userscript identity passed");
 const core = vm.runInNewContext(
   src.slice(0, src.indexOf("const demo =")) +
-    "return {controller,panelGesture,activationGesture,activationConfirmation,original,valid,plan,examples,patternsFor,preference,chooseLayout}; })();",
+    "return {controller,panelGesture,activationGesture,activationConfirmation,pulseStick,original,valid,plan,examples,patternsFor,preference,chooseLayout}; })();",
 );
 const amounts = [2, 5, 20, 25, 3, 6, 9, 12, 10, 30, 40, 60];
 assert.deepEqual(
@@ -151,6 +151,54 @@ function runGesture(gesture, segments) {
   }
   return fired;
 }
+for (const trigger of [6, 7]) {
+  const stick = trigger + 4,
+    chord = [1100, trigger, stick];
+  const times = (...steps) => runGesture(core.activationGesture(true), steps);
+  assert.deepEqual(times([180], chord), [980]);
+  assert.deepEqual(times([180], [150, trigger], chord), [1130]);
+  for (const seq of [
+    [chord],
+    [[180], [790, trigger, stick]],
+    [[180], [1100, trigger, stick ^ 1]],
+    [[180], [400, trigger, stick], "gap", chord],
+    [[180], [1000, trigger, stick, 0]],
+  ])
+    assert.deepEqual(times(...seq), []);
+  const gesture = core.activationGesture(true);
+  for (let t = 0; t < 1400; t += 20) {
+    const buttons = gamepadButtons(t < 200 ? [] : [trigger, stick]);
+    if (t >= 200) buttons[trigger].value = 0.65;
+    assert.equal(gesture.step(t, buttons), undefined);
+  }
+}
+for (const vertical of [1, 3]) {
+  const axes = (value) => Array.from({ length: 4 }, (_, i) => (i === vertical ? value : 0));
+  const { step } = core.pulseStick();
+  assert.equal(step(0, axes(1), 1), 0);
+  assert.equal(step(20, axes(0.16), 1), 0);
+  assert.equal(step(40, axes(0.25), 1), 0);
+  assert.equal(step(60, axes(-0.4), 1), -1);
+  assert.equal(step(220, axes(-0.4), 1), 0);
+  assert.equal(step(500, axes(-1), 1), 0);
+  assert.equal(step(520, axes(-1), 1), 0);
+  assert.equal(step(540, axes(0), 1), 0);
+  assert.equal(step(560, [0, 0.7, 0, -0.8], 1), 0);
+  assert.equal(step(580, axes(0.8), 1), 0);
+  assert.equal(step(600, undefined, 1), 0);
+  assert.equal(step(620, axes(NaN), 1), 0);
+  const travel = (ms, value) => {
+    const stick = core.pulseStick();
+    stick.step(0, axes(0), 1);
+    let ticks = 0;
+    for (let t = 20; t <= 1020; t += ms) ticks += stick.step(t, axes(value), 1);
+    return ticks;
+  };
+  assert.equal(travel(10, 1), travel(40, 1));
+  assert(travel(10, 1) > travel(10, 0.4));
+  assert.equal(travel(10, -1), -travel(10, 1));
+}
+console.log("Pulse chords, stick speed, neutral, frame rates and drift passed");
 for (const bumper of [4, 5]) {
   const stick = bumper + 6,
     other = bumper === 4 ? 5 : 4;

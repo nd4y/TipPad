@@ -1,0 +1,276 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+// No device or network access. Only the room below can respond to a request.
+function fixture(right) {
+  const attach = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function () {
+    return (window.panelRoot = attach.call(this, { mode: "open" }));
+  };
+  const slots = [
+    [2, "Low", 1],
+    [15, "Medium", 5],
+    [44, "Random 1-4", 0],
+  ];
+  while (slots.length < 12) slots.push([0, "", 0]);
+  const data = {
+    "language.v1": right ? "ru" : "en",
+    "roomProfiles.v1": [["sample_room", { limit: 15, slots }]],
+  };
+  window.GM_getValue = (key, fallback) => structuredClone(data[key] ?? fallback);
+  window.GM_setValue = (key, value) => (data[key] = structuredClone(value));
+  window.pad = {
+    id: right ? "DualSense Wireless Controller" : "Xbox Elite Wireless Controller",
+    index: 0,
+    mapping: "standard",
+    connected: true,
+    axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 17 }, () => ({ value: 0, pressed: false })),
+  };
+  navigator.getGamepads = () => (window.pad.connected ? [window.pad] : []);
+  const field = document.querySelector("textarea");
+  const balance = document.querySelector('[data-testid="header-token-balance"]');
+  window.sends = [];
+  window.drafts = [];
+  field.oninput = () => window.drafts.push(field.value);
+  document.querySelector('[data-testid="send-button"]').onclick = () => {
+    window.sends.push({ command: field.value, time: performance.now() });
+    const amount = Number(field.value.slice(5));
+    field.value = "";
+    balance.textContent = parseInt(balance.textContent, 10) - amount + " tokens";
+  };
+}
+
+async function run(page) {
+  const url = "https://fixture.invalid/sample_room/";
+  await page.route("**/*", (route) =>
+    route.request().url() === url
+      ? route.fulfill({
+          contentType: "text/html",
+          body:
+            '<span data-testid="roomSubject-roomName">sample_room</span>' +
+            '<span data-testid="header-token-balance">500 tokens</span>' +
+            '<div class="ChatTabContents"><div class="inputDiv">' +
+            '<textarea data-testid="chat-input"></textarea>' +
+            '<button type="button" data-testid="send-button">Send</button></div></div>',
+        })
+      : route.abort(),
+  );
+  const wait = (ms) => page.waitForTimeout(ms);
+  const load = async (right) => {
+    await page.goto(url);
+    await page.evaluate(fixture, right);
+    await page.addScriptTag({ path: path.join(__dirname, "TipPad.user.js") });
+    await page.waitForSelector("#padPulseTab");
+    await wait(260);
+  };
+  const buttons = (...ids) =>
+    page.evaluate((ids) => {
+      window.pad.buttons.forEach((b, i) => {
+        b.pressed = ids.includes(i);
+        b.value = Number(b.pressed);
+      });
+    }, ids);
+  const press = async (ids, ms = 115) => {
+    await buttons(...ids);
+    await wait(ms);
+    await buttons();
+    await wait(260);
+  };
+  const axis = (i, value) =>
+    page.evaluate(([i, value]) => (window.pad.axes[i] = value), [i, value]);
+  const gap = async () => Number(await page.inputValue("#gap"));
+  const events = () => page.evaluate(() => window.sends);
+  const arm = async () => {
+    await page.click("#arm");
+    await page.click("#confirmLive");
+    await page
+      .locator("#mode")
+      .filter({ hasText: /LIVE|ТОКЕНЫ/ })
+      .waitFor();
+    await wait(260);
+  };
+
+  for (const right of [false, true]) {
+    const [trigger, stick, vertical, start, next, previous] = right
+      ? [7, 11, 3, 0, 1, 2]
+      : [6, 10, 1, 13, 15, 14];
+    await load(right);
+    if (!right) {
+      await press([6, 11], 950);
+      assert.notEqual(await page.getAttribute("#padPulseTab", "aria-pressed"), "true");
+      assert.deepEqual(await events(), []);
+    }
+    await page.click("#compact");
+    await wait(260);
+    await press([trigger, stick], 950);
+    assert.equal(await page.getAttribute("#padPulseTab", "aria-pressed"), "true");
+    assert.equal(await page.inputValue("#pulseCount"), "5");
+    assert.equal(await gap(), 2);
+    if (process.env.TIPPAD_SHOTS) {
+      await page.mouse.move(0, 0);
+      await page.locator("main").screenshot({
+        path: path.join(process.env.TIPPAD_SHOTS, right ? "pad-pulse.png" : "pad-pulse-en.png"),
+      });
+    }
+    await press([next]);
+    assert.match(await page.innerText("#pulseCost"), /\b75\b/);
+    await press([previous]);
+    assert.match(await page.innerText("#pulseCost"), /\b10\b/);
+    await axis(vertical, 0.15);
+    await wait(300);
+    assert.equal(await gap(), 2, "stick drift must not edit the gap");
+    await axis(vertical, 0);
+    await arm();
+    await press([start]);
+    await page.waitForFunction(() => window.sends.length === 1);
+    assert(await page.isVisible("#gap"));
+    assert(await page.isVisible("#padStop"));
+    await wait(170);
+    await axis(vertical, 1);
+    await page.waitForFunction(() => window.panelRoot.getElementById("gap").valueAsNumber >= 6);
+    await axis(vertical, 0);
+    const rest = await gap();
+    await page.waitForFunction(() => window.sends.length === 2);
+    const [first, second] = await events();
+    console.log(
+      right ? "PS right" : "Xbox left",
+      "target ms",
+      1000 + rest * 100,
+      "observed ms",
+      Math.round(second.time - first.time),
+    );
+    assert(
+      second.time - first.time >= 1000 + rest * 100 - 40,
+      "moving the stick must shift the pending click",
+    );
+    await axis(vertical, -1);
+    await page.waitForFunction(
+      (old) => window.panelRoot.getElementById("gap").valueAsNumber < old,
+      rest,
+    );
+    await axis(vertical, 0);
+    await wait(260);
+    await press([right ? stick : start], 300);
+    await page.waitForSelector("#run", { state: "hidden" });
+    await wait(1200);
+    assert.deepEqual(
+      (await events()).map((e) => e.command),
+      ["/tip 2", "/tip 2"],
+    );
+    assert.equal(await page.evaluate(() => window.GM_getValue("sessionSpend.v1")), 4);
+  }
+
+  // A 75-token run needs a separate confirmation even though a single
+  // 15-token tip fits the room's threshold. The confirming bumper is held.
+  await load(true);
+  await page.click("#padPulseTab");
+  await wait(260);
+  await press([1]);
+  await arm();
+  await press([0]);
+  assert.deepEqual(await page.evaluate(() => window.drafts), []);
+  assert(await page.isHidden("#run"));
+  await press([5]);
+  await press([5], 1150);
+  await page.waitForFunction(() => window.sends.length === 1);
+  assert.equal((await events())[0].command, "/tip 15");
+  const initial = await page.innerText("#freeze");
+  await press([5]);
+  assert.notEqual(await page.innerText("#freeze"), initial);
+  await press([5]);
+  assert.equal(await page.innerText("#freeze"), initial);
+  await page.evaluate(() => {
+    window.pad.connected = false;
+  });
+  await page.waitForSelector("#run", { state: "hidden" });
+  await page.locator("#mode").filter({ hasText: "ТЕСТ" }).waitFor();
+  assert.equal((await events()).length, 1);
+
+  await load(false);
+  await page.click("#padPulseTab");
+  await wait(260);
+  await press([12]);
+  assert.equal(await page.inputValue("#pulseCount"), "10");
+  assert.match(await page.innerText("#pulseCost"), /\b20\b/);
+  await press([6, 10], 950);
+  assert.notEqual(await page.getAttribute("#padPulseTab", "aria-pressed"), "true");
+  assert.deepEqual(await events(), []);
+
+  // No pointer input after entering fullscreen. Check both the activation
+  // chord and a selection after the transient feedback has gone away.
+  await load(false);
+  await page.evaluate(() => document.documentElement.requestFullscreen());
+  await page.waitForSelector("main", { state: "hidden" });
+  await wait(300);
+  await press([6, 10], 960);
+  await press([4, 10], 1360);
+  await page.waitForSelector("#padPrompt");
+  await press([4], 1140);
+  await page.waitForFunction(() => window.panelRoot.getElementById("mode").textContent === "LIVE");
+  await page.waitForSelector("#notice", { state: "hidden" });
+  await press([15]);
+  assert.match(await page.innerText("#noticeText"), /15 × 5 = 75 tokens/);
+  await press([14]);
+  assert.match(await page.innerText("#noticeText"), /2 × 5 = 10 tokens/);
+  await axis(1, 1);
+  await page.waitForFunction(() => window.panelRoot.getElementById("gap").valueAsNumber > 10);
+  await axis(1, 0);
+  assert(await page.isChecked("#wideGap"));
+  await wait(200);
+  await press([13]);
+  await page.waitForFunction(() => window.sends.length === 1);
+  assert.match(await page.innerText("#noticeText"), /Gap/);
+  await press([10]);
+  assert.equal((await events()).length, 1);
+  assert.equal(await page.textContent("#mode"), "TEST");
+  await page.evaluate(() => document.exitFullscreen());
+
+  await load(true);
+  await page.click("#mouseTab");
+  await page.click("#pulseTab");
+  await page.fill("#pulseCount", "");
+  await press([7, 11], 980);
+  assert.equal(await page.getAttribute("#padPulseTab", "aria-pressed"), "false");
+  await page.click("#singleTab");
+  await page.click("#padPulseTab");
+  assert.equal(await page.inputValue("#pulseCount"), "5");
+  await wait(250);
+  await press([0]);
+  await page.waitForSelector("#run");
+  assert(await page.isVisible("#gap"));
+  assert(await page.isVisible("#padStop"));
+  if (process.env.TIPPAD_SHOTS)
+    await page
+      .locator("main")
+      .screenshot({ path: path.join(process.env.TIPPAD_SHOTS, "running-pad.png") });
+  await press([11]);
+  await page.waitForSelector("#run", { state: "hidden" });
+  assert.deepEqual(await events(), []);
+}
+
+async function test() {
+  const browser = await chromium.launch({ executablePath: process.env.TIPPAD_BROWSER });
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1050, height: 900 },
+      serviceWorkers: "block",
+    });
+    page.setDefaultTimeout(4500);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await run(page);
+    assert.deepEqual(errors, []);
+    console.log("One-handed Xbox and PlayStation pulses, timing, confirmation and stop passed");
+  } finally {
+    await browser.close();
+  }
+}
+
+test().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

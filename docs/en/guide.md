@@ -16,9 +16,33 @@ The change takes effect immediately. Violentmonkey saves it for all rooms. In th
 2. Open the link to the other channel there or use a link above. Confirm replacement in Violentmonkey, including when returning to an older Stable. A normal update check only installs newer versions.
 3. Keep the existing script installed so the same profile and button settings remain available. Reload all room tabs and check **TEST**, the version, the recipient and the amounts. To check for new versions now, use the update command in Violentmonkey.
 
+## Pulse with a controller
+
+TipPad 1.16.0 lets you control the whole run with either hand. You need a room profile and at least one reaction with a fixed duration. Start in **TEST**. If **Mouse** is open, switch to **Single tips** or **Sequences** first.
+
+Select **Pulse** or use one of the combinations below. Squeeze the trigger fully and click the stick on the same side. Hold both for **0.8 seconds** and release them. Check that **Pulse** is active before you press a direction or face button. Repeat the gesture while idle to return to **Single tips**.
+
+![Pulse controls with the reaction, gap and total cost](../images/pad-pulse-en.png)
+
+| Action                       | Left hand      | Right hand     |
+| ---------------------------- | -------------- | -------------- |
+| Enter or exit on Xbox        | LT + LS        | RT + RS        |
+| Enter or exit on PlayStation | L2 + L3        | R2 + R3        |
+| Previous / next reaction     | ← / →          | X / B or □ / ○ |
+| Change tip count             | ↑              | Y or △         |
+| Start                        | ↓              | A or ×         |
+| Pause or resume              | LB or L1       | RB or R1       |
+| Stop and return to **TEST**  | Click LS or L3 | Click RS or R3 |
+
+**Tilt either stick up to shorten the gap or down to lengthen it.** You can adjust it before starting and during the run. A slight tilt changes the gap slowly in 0.1-second steps. Tilt farther for faster changes. The [range](#set-the-rhythm) expands automatically. Release the stick to keep the value. TipPad ignores small movements near the center to prevent drift.
+
+**Check the full cost before starting.** The count cycles through 5 → 10 → 20 → 50 → 100 → 2 → 5. The confirmation threshold and session limit apply to the entire run. If prompted, [tap and then hold the same shoulder button](#confirm-or-cancel). Release it after confirmation.
+
+During playback, any D-pad or face button also stops the run and returns TipPad to **TEST**. Stopping cannot reverse a payment already attempted. As with mouse control, a menu change, a reported disconnect or a visible VibeMate **Auto Tip** run stops live pulses.
+
 ## Mouse controls
 
-Select **Mouse** in the full panel or **Mini**. TipPad 1.15.0 accepts clicks without a controller and ignores controller input while you use this tab. Switching between mouse and controller returns you to **TEST**. For fullscreen video, enable **Show in fullscreen player** in **Panel settings** first.
+Select **Mouse** in the full panel or **Mini**. This tab works without a controller and ignores controller input. Switching between mouse and controller returns you to **TEST**. For fullscreen video, enable **Show in fullscreen player** in **Panel settings** first.
 
 ![Mouse panel in Mini with a selected reaction, gap and total cost](../images/mouse-en.png)
 
