@@ -236,6 +236,9 @@ async function run(page) {
     }
     const result = await state();
     const attempted = !interruptions.includes(kind);
+    if (kind === "stuck")
+      assert.equal(await page.innerText("#status"), "Check chat and balance · Send result unknown");
+    if (!attempted) assert.match(await page.innerText("#status"), /^Stopped before sending/);
     assert.deepEqual(result.sent, attempted ? [["/tip 2", 2]] : [], kind);
     assert.equal(result.spent, attempted ? 2 : 0, kind);
     assert.equal(
@@ -282,12 +285,40 @@ async function run(page) {
   await mode("LIVE");
   await tap();
   await mode("TEST");
-  assert.match(await page.innerText("#status"), /Wait before trying again/);
+  assert.equal(
+    await page.innerText("#status"),
+    "Stopped before sending · Wait before trying again",
+  );
   const blocked = await state();
   assert.equal(blocked.value, "");
   assert.deepEqual(blocked.sent, []);
   assert.equal(blocked.spent, 256);
   assert.deepEqual(await page.evaluate(() => GM_getValue("attempts.v1")), fullHistory);
+
+  // Fail the second reservation write. Roll back the first write and explain
+  // that this command never reached Send, without suggesting a charge.
+  await load("textarea");
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await mode("LIVE");
+  await page.evaluate(() => {
+    const write = window.GM_setValue;
+    window.GM_setValue = (key, value) => {
+      if (key === "sessionSpend.v1" && value > 0) throw Error("Simulated storage error");
+      write(key, value);
+    };
+  });
+  await tap();
+  await mode("TEST");
+  const failedSave = await state();
+  assert.equal(failedSave.value, "");
+  assert.equal(failedSave.spent, 0);
+  assert.deepEqual(failedSave.sent, []);
+  assert.deepEqual(await page.evaluate(() => GM_getValue("attempts.v1")), []);
+  assert.equal(
+    await page.innerText("#status"),
+    "Stopped before sending · Could not save changes. Previous settings restored.",
+  );
 
   // The balance is shared. A late debit from another room can match the new
   // amount even if the earlier record expires while waiting for the update.

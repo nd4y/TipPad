@@ -1772,7 +1772,13 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
     await key([], mode === "stall" ? 5350 : 1100);
     assert.equal((await sent()).length, before + 1, mode);
     assert.equal(await page.innerText("#mode"), "ТЕСТ", mode);
-    assert.match(await status(), mode === "open" ? /чат|команд|баланс/i : /баланса|подтверждения/);
+    if (mode === "open") {
+      assert.equal(
+        await status(),
+        "Стоп · Неизвестно, прошла ли отправка · шагов 0/3 · проверьте последнее списание",
+      );
+      assert.equal(await page.locator('[data-testid="chat-input"]').inputValue(), "");
+    } else assert.match(await status(), /баланса|подтверждения/);
     await page.locator('[data-testid="chat-input"]').evaluate((input) => {
       input.value = "";
       input.blur();

@@ -63,7 +63,9 @@ If the room has no profile, choose **Gamepad** → **Create room profile** to st
 
 **Stable sends tips only through public room chat.** It enters the [Chaturbate command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is the number of tokens, and clicks the site's chat send button once. It never falls back to the tip form or retries a command. If a charge is unclear, check your balance. For up to 60 seconds, TipPad blocks new live runs and requires [confirmation](docs/en/guide.md#confirm-or-cancel) to repeat a single tip of the same amount in that room, even below the threshold.
 
-If another tip is still unconfirmed when you send a new one, a change in the shared balance can belong to either room. TipPad keeps the repeat warning for the new tip too.
+**Stopped before sending** means TipPad did not click Send for this tip. If you see **Check chat and balance**, verify the result on the site before repeating the tip.
+
+If you send another tip while the first warning is active, TipPad keeps the repeat warning for the new tip too. After 60 seconds, an older charge can be mistaken for a new one. [Check the result on the site](docs/en/guide.md#confirm-or-cancel) before repeating an uncertain tip, even if the warning is gone.
 
 1. Stay in **TEST** to practice without spending. Open public chat, leave the message box empty and select **Check chat**. This check types and sends nothing.
 2. To spend tokens, select **Enable live tips** or use the [one-handed controller gesture](docs/en/guide.md#enable-live-tips-with-one-hand). Check the recipient, confirmation threshold and session limit. Select **Enable** and look for **LIVE**, or select **Cancel** to stay in **TEST**.

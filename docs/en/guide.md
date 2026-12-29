@@ -265,6 +265,11 @@ Stable uses the [Chaturbate chat command](https://support.chaturbate.com/hc/en-u
 
 TipPad stops if you have a draft, private messaging is active, it cannot identify a single set of public chat controls or another script changes the command before sending. Save your draft elsewhere if needed. Return to public chat and repeat **Check chat**. If the result of a previous attempt is unclear, check your balance first.
 
+If a single tip stops, read the message before you try again.
+
+- **Stopped before sending** means TipPad did not click Send. Fix the issue shown, then check the chat before enabling live tips again.
+- **Check chat and balance** means a tip may already have gone through. Verify the result on the site first. Any attempt that reached Send still counts toward your session total.
+
 ### Enable live tips with one hand
 
 Select **Gamepad** in **TEST** with all buttons released. If the panel is collapsed to **+**, expand it first by pressing **+** or double-clicking either stick. A panel hidden by fullscreen can stay hidden. You must be able to see the confirmation dialog.
@@ -350,7 +355,11 @@ In **TEST**, you can practice the controller gesture when a single tip, programm
 
 **If TipPad cannot verify the exact balance decrease, check your balance on the site.** For up to 60 seconds after the attempt, new live runs are blocked across rooms, including Pulse and Quick batch. Repeating a single tip of the same amount in that room requires extra confirmation, even below the threshold. TipPad never retries automatically.
 
-**When two tips overlap**, a balance change alone cannot identify the recipient. For example, you send 2 tokens in one room, switch rooms and send 2 more before the first debit appears. If the balance then drops by 2, TipPad still asks for confirmation before repeating 2 in the second room. Each attempt has its own 60-second window. This also applies when both tips are in the same room. With only one pending tip and no other detected sender, a matching debit within five seconds can clear the warning early.
+**When two tips overlap**, a balance change alone cannot identify the recipient. For example, you send 2 tokens in one room, switch rooms and send 2 more before the first debit appears. If the balance then drops by 2, TipPad still asks for confirmation before repeating 2 in the second room. Each attempt has its own 60-second window. This also applies when both tips are in the same room.
+
+For a single tip, the warning can clear early if chat clears the command normally, **LIVE** stays on and TipPad sees the exact balance drop within five seconds. This requires no other pending attempt or detected Auto Tip. If TipPad stops with **Check chat and balance**, enabling **LIVE** again does not clear the warning.
+
+**The warning expires after 60 seconds.** TipPad sees the shared balance without a transaction ID. If an earlier tip takes longer than a minute to appear, or another payment changes the balance by the same amount, TipPad can mistake that change for the new tip and clear its warning. Check the result on the site before repeating an uncertain tip, even if the warning is gone.
 
 In **Mouse**, check the recipient and amount in the confirmation dialog, then confirm or cancel with the mouse. If a previous charge is uncertain, check the site balance first.
 

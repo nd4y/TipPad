@@ -1435,12 +1435,7 @@
       // Only release focus that the site moved synchronously to this composer.
       if (document.activeElement === field && !read()) field.blur();
       if (read() || !field.isConnected)
-        throw Error(
-          t(
-            "Chat did not clear the command. Check your balance",
-            "Чат не очистил команду. Проверьте баланс",
-          ),
-        );
+        throw Error(t("Send result unknown", "Неизвестно, прошла ли отправка"));
       return clickedAt;
     } finally {
       for (const type of events) {
@@ -5795,8 +5790,9 @@
             ),
           );
       };
+      let record;
       try {
-        let record, before;
+        let before;
         await sendChatTip(tip.amount, guard, () => {
           // Settle the prior single before taking a new balance snapshot.
           // A delayed debit from any room (or Auto Tip) could otherwise
@@ -5824,9 +5820,11 @@
       } catch (e) {
         if (epoch === startEpoch)
           stop(
-            t("Stopped · ", "Стоп · ") +
-              e.message +
-              t(". Check chat and balance.", ". Проверьте чат и баланс."),
+            (record
+              ? t("Check chat and balance", "Проверьте чат и баланс")
+              : t("Stopped before sending", "Остановлено до отправки")) +
+              " · " +
+              e.message,
           );
       } finally {
         busy = false;
