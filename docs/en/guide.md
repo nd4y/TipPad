@@ -2,7 +2,7 @@
 
 [Русский](../ru/guide.md) · [Quick start](../../README.md)
 
-In **TipPad 1.20.0**, choose **Gamepad**, **Mouse** or **Toys** at the top. The next row shows the modes for your input method. Changing input methods or opening **Toys** returns you to **TEST**. For shortcuts, open **Controls and safety** in the full panel. Set your spending limit in [**Session**](#session-limit).
+In **TipPad 1.20.1**, choose **Gamepad**, **Mouse** or **Toys** at the top. The next row shows the modes for your input method. Changing input methods or opening **Toys** returns you to **TEST**. For shortcuts, open **Controls and safety** in the full panel. Set your spending limit in [**Session**](#session-limit).
 
 ## Interface language
 
@@ -265,6 +265,13 @@ Stable uses the [Chaturbate chat command](https://support.chaturbate.com/hc/en-u
 
 TipPad stops if you have a draft, private messaging is active, it cannot identify a single set of public chat controls or another script changes the command before sending. Save your draft elsewhere if needed. Return to public chat and repeat **Check chat**. If the result of a previous attempt is unclear, check your balance first.
 
+If a single tip stops, read the message before you try again.
+
+- **Stopped before sending** means TipPad did not click Send. Fix the issue shown, then check the chat before enabling live tips again.
+- **Check chat and balance** means a tip may already have gone through. Verify the result on the site first. Any attempt that reached Send still counts toward your session total.
+
+If TipPad cannot save the balance check, the attempt still counts. Check the site before repeating the tip. If a write fails and TipPad cannot restore its records, compare **Session** with the site balance before continuing. A YAML backup contains neither the session total nor recent attempts.
+
 ### Enable live tips with one hand
 
 Select **Gamepad** in **TEST** with all buttons released. If the panel is collapsed to **+**, expand it first by pressing **+** or double-clicking either stick. A panel hidden by fullscreen can stay hidden. You must be able to see the confirmation dialog.
@@ -306,6 +313,8 @@ Keep all rooms on the same host in one browser profile. TipPad uses Web Locks fo
 
 Across subdomains, TipPad also checks which tab owns live sending in the script's shared storage. Updates may arrive late, so avoid starting live sending simultaneously on different subdomains. Other installations, browsers and devices have independent totals and locks.
 
+If you see **Tip history changed**, TipPad has switched to **TEST**. It found an unexpected record before sending or could no longer match the balance change to a single saved attempt. Check your recent tips on the site and the **Session** total before enabling live tips again. Missing records cannot be recovered from YAML.
+
 ## Transfer settings
 
 ![Preview of a local YAML file with a practice profile](../images/transfer-en.png)
@@ -346,7 +355,17 @@ Try both sides in **TEST** first. [Enable live tips](#check-chat-and-enable-live
 
 A lock beside an amount means confirmation is required in **LIVE**. The room threshold applies to a single tip or the full cost of a programmed sequence or **Fixed count** run. Amounts at or below it normally go through on a click or button release. **Quick batch** and **∞ Continuous** always require separate confirmation. [Switching reactions in ∞](#switch-reactions-during-a-run) has its own confirmation gesture. The session limit always applies.
 
+In **TEST**, you can practice the controller gesture when a single tip, programmed sequence or **Fixed count** run exceeds the room threshold. For example, with a threshold of 15, five tips of 15 prompt you to confirm a total of 75. Mouse previews start without the payment dialog. Neither input sends a chat command or increases the session total in **TEST**.
+
 **If TipPad cannot verify the exact balance decrease, check your balance on the site.** For up to 60 seconds after the attempt, new live runs are blocked across rooms, including Pulse and Quick batch. Repeating a single tip of the same amount in that room requires extra confirmation, even below the threshold. TipPad never retries automatically.
+
+If you press **Start** during a hold, the panel shows the remaining time. The countdown can end early if TipPad sees the expected balance drop. **Wait over** only means the hold has ended. Check your balance and start the sequence manually.
+
+**When two tips overlap**, a balance change alone cannot identify the recipient. For example, you send 2 tokens in one room, switch rooms and send 2 more before the first debit appears. If the balance then drops by 2, TipPad still asks for confirmation before repeating 2 in the second room. Each attempt has its own 60-second window. This also applies when both tips are in the same room.
+
+For a single tip, the warning can clear early if chat clears the command normally, **LIVE** stays on and TipPad sees the exact balance drop within five seconds. This requires no other pending attempt or detected Auto Tip. If TipPad stops with **Check chat and balance**, enabling **LIVE** again does not clear the warning.
+
+**The warning expires after 60 seconds.** TipPad sees the shared balance without a transaction ID. If an earlier tip takes longer than a minute to appear, or another payment changes the balance by the same amount, TipPad can mistake that change for the new tip and clear its warning. Check the result on the site before repeating an uncertain tip, even if the warning is gone.
 
 In **Mouse**, check the recipient and amount in the confirmation dialog, then confirm or cancel with the mouse. If a previous charge is uncertain, check the site balance first.
 

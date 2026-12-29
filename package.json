@@ -1,6 +1,6 @@
 {
   "name": "tippad",
-  "version": "1.20.0",
+  "version": "1.20.1",
   "private": true,
   "description": "One-handed gamepad controls and local practice for Chaturbate tips",
   "engines": {

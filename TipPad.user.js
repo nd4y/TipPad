@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.20.0
+// @version      1.20.1
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Mouse and gamepad tips, adjustable pulses and sequences. Starts in test mode.
@@ -788,7 +788,7 @@
 
   // Validate and preview first. Commit the spend-related profiles last and
   // restore earlier settings on any synchronous write or read-back failure.
-  function saveConfig(updates) {
+  function saveConfig(updates, describeFailure) {
     const undo = [];
     try {
       for (const [key, value, previous] of updates) {
@@ -807,6 +807,7 @@
           restored = false;
         }
       }
+      if (describeFailure) throw Error(describeFailure(restored));
       throw Error(
         restored
           ? t(
@@ -1435,12 +1436,7 @@
       // Only release focus that the site moved synchronously to this composer.
       if (document.activeElement === field && !read()) field.blur();
       if (read() || !field.isConnected)
-        throw Error(
-          t(
-            "Chat did not clear the command. Check your balance",
-            "Чат не очистил команду. Проверьте баланс",
-          ),
-        );
+        throw Error(t("Send result unknown", "Неизвестно, прошла ли отправка"));
       return clickedAt;
     } finally {
       for (const type of events) {
@@ -2522,19 +2518,19 @@
     const recent = (r) => Date.now() - r[2] < 60000;
     // The site exposes a shared balance, not a transaction ID. An earlier
     // debit could otherwise be mistaken for the first receipt of a new run.
-    function sequenceHold() {
-      checkSingleBalance();
+    const holdMessage = t(
+      "Unconfirmed tip. Check your balance. Sequences on hold",
+      "Списание не подтверждено. Проверьте баланс. Серии заблокированы",
+    );
+    function holdSeconds() {
       const last = attempts()
         .filter(recent)
         .reduce((max, r) => Math.max(max, r[2]), 0);
-      if (!last) return "";
-      const seconds = Math.max(1, Math.ceil((last + 60000 - Date.now()) / 1000));
-      return (
-        t(
-          "Unconfirmed tip. Check your balance. Sequences on hold for up to ",
-          "Списание не подтверждено. Проверьте баланс. Серии заблокированы ещё до ",
-        ) + durationText(seconds)
-      );
+      return last ? Math.max(1, Math.ceil((last + 60000 - Date.now()) / 1000)) : 0;
+    }
+    function sequenceHold() {
+      checkSingleBalance();
+      return holdSeconds() ? holdMessage : "";
     }
     function repeatWarning(tip, currentAttempt) {
       if (!live || (prefsControl.limit && spent + tip.amount > prefsControl.limit)) return "";
@@ -2560,16 +2556,30 @@
         )
       );
     }
+    const historyChanged = t(
+      "Tip history changed. Live tips disabled.",
+      "История попыток изменилась. Отправка выключена.",
+    );
     let receipt;
     function matchedAttempt(record) {
       session.check();
       const before = attempts();
-      const index = before.findLastIndex(
-        (r) => r[0] === name && r[1] === record[1] && r[2] === record[2],
+      // Only an isolated attempt can ever be matched. A delayed storage
+      // update must not clear a warning or advance an in-flight series.
+      if (before.length !== 1 || before[0].some((value, i) => value !== record[i]))
+        throw Error(historyChanged);
+      // Only the balance check is being recorded. Spend is already counted.
+      saveConfig([[attemptsKey, [], before]], (restored) =>
+        restored
+          ? t(
+              "Balance check not saved. Attempt still counted.",
+              "Результат проверки баланса не сохранён. Попытка учтена.",
+            )
+          : t(
+              "Tip history may be incomplete. Attempt still counted.",
+              "История попыток может быть неполной. Сумма учтена.",
+            ),
       );
-      if (index < 0) return;
-      const after = before.filter((r, i) => i !== index && recent(r));
-      saveConfig([[attemptsKey, after, before]]);
     }
     function checkSingleBalance() {
       if (!receipt) return;
@@ -2598,24 +2608,49 @@
     }
     // Reserve and record immediately before a click. Neither a clear composer
     // nor an exception can establish that the attempted tip cost nothing.
-    function accountAttempt(amount) {
+    function accountAttempt(amount, { single = false, approved = false } = {}) {
       checkBudget(amount);
       receipt = null;
-      const before = attempts();
-      const record = [name, amount, Date.now()];
-      const next = before.filter(recent);
+      const history = attempts();
+      const next = history.filter(recent);
       if (next.length >= 128)
         throw Error(t("Wait before trying again", "Подождите перед повтором"));
-      next.push(record);
+      // Recheck after drafting. A new pending attempt blocks a series, or
+      // a repeat that did not have approval when the draft was started.
+      if (next.length && !single) throw Error(historyChanged);
+      if (!approved && next.some(([room, n]) => room === name && n === amount))
+        throw Error(historyChanged);
       if (!Number.isSafeInteger(spent + amount))
         throw Error(t("Invalid total", "Некорректный итог"));
-      saveConfig([
-        [attemptsKey, next, before],
-        [spendKey, spent + amount, spent],
-      ]);
+      let before;
+      if (single && !next.length) {
+        try {
+          if (!runningAutoTip(name)) before = balance();
+        } catch {
+          /* A repeat will require confirmation. */
+        }
+      }
+      const record = [name, amount, Date.now()];
+      next.push(record);
+      saveConfig(
+        [
+          [attemptsKey, next, history],
+          [spendKey, spent + amount, spent],
+        ],
+        (restored) =>
+          restored
+            ? t(
+                "Could not record tip. Session total unchanged.",
+                "Не удалось записать попытку. Сумма за сеанс не изменилась.",
+              )
+            : t(
+                "Write failed. Check your session total and balance before continuing.",
+                "Ошибка записи. Перед продолжением проверьте сумму за сеанс и баланс.",
+              ),
+      );
       spent += amount;
       drawBudget();
-      return record;
+      return { record, before };
     }
     function reportAttempt(message) {
       if (live && prefsControl.limit && spent >= prefsControl.limit)
@@ -2720,9 +2755,34 @@
       "Cancelled · enlarge the panel to see the full amount",
       "Отменено · увеличьте область просмотра, чтобы видеть всю сумму",
     );
+    // Keep the changing digits out of the live region's announcements.
+    // Replacing the status detaches the timer and ends its updates.
+    const holdTimer = document.createElement("span");
+    holdTimer.setAttribute("aria-hidden", "true");
+    function refreshHold() {
+      if (!holdTimer.isConnected) return;
+      const seconds = holdSeconds();
+      if (seconds) {
+        const text = " · ≤ " + durationText(seconds);
+        if (holdTimer.textContent !== text) holdTimer.textContent = text;
+        return;
+      }
+      const done = t(
+        "Wait over. Check your balance before starting again.",
+        "Ожидание завершено. Проверьте баланс перед новым запуском.",
+      );
+      $("status").textContent = done;
+      // Do not reopen a dismissed fullscreen notice or extend its lifetime.
+      if (!notice.hidden && $("noticeText").textContent === holdMessage)
+        $("noticeText").textContent = done;
+    }
     function status(message, sec) {
       const text = message + (sec ? " · " + sec + t(" s", " с") : "");
       if ($("status").textContent !== text) $("status").textContent = text;
+      if (text === holdMessage) {
+        holdTimer.textContent = "";
+        $("status").append(holdTimer);
+      }
       if (!main.hidden && (machine?.pending || active?.change?.button != null)) priceVisible(true);
       if (!main.hidden || !document.fullscreenElement) return;
       const heading =
@@ -5652,7 +5712,7 @@
               step.amount,
               checkStep,
               () => {
-                run.record = accountAttempt(step.amount);
+                run.record = accountAttempt(step.amount).record;
                 run.awaiting = true;
               },
               tip.batch
@@ -5795,20 +5855,22 @@
             ),
           );
       };
+      let attempt;
       try {
-        let record, before;
         await sendChatTip(tip.amount, guard, () => {
-          // Auto Tip can change the balance by the very same amount.
-          try {
-            if (!runningAutoTip(name)) before = balance();
-          } catch {
-            /* A repeat will require confirmation. */
-          }
-          record = accountAttempt(tip.amount);
+          // Settle the prior single before taking a new balance snapshot.
+          // A delayed debit from any room (or Auto Tip) could otherwise
+          // look like this tip's receipt. Decide before the click, even
+          // if the older attempt expires while waiting for the balance.
+          checkSingleBalance();
+          attempt = accountAttempt(tip.amount, {
+            single: true,
+            approved: confirmed || held !== null,
+          });
         });
         if (epoch !== startEpoch) return;
-        if (before !== undefined) {
-          receipt = { before, record, epoch };
+        if (attempt.before !== undefined) {
+          receipt = { ...attempt, epoch };
           checkSingleBalance();
         }
         estimate(tip.amount, true);
@@ -5820,9 +5882,11 @@
       } catch (e) {
         if (epoch === startEpoch)
           stop(
-            t("Stopped · ", "Стоп · ") +
-              e.message +
-              t(". Check chat and balance.", ". Проверьте чат и баланс."),
+            (attempt
+              ? t("Check chat and balance", "Проверьте чат и баланс")
+              : t("Stopped before sending", "Остановлено до отправки")) +
+              " · " +
+              e.message,
           );
       } finally {
         busy = false;
@@ -5934,6 +5998,7 @@
             if (live) {
               checkBudget();
               checkSingleBalance();
+              refreshHold();
             } else if (!arming && $("sessionEditor").hidden) {
               refreshBudget();
               if (

@@ -236,6 +236,9 @@ async function run(page) {
     }
     const result = await state();
     const attempted = !interruptions.includes(kind);
+    if (kind === "stuck")
+      assert.equal(await page.innerText("#status"), "Check chat and balance · Send result unknown");
+    if (!attempted) assert.match(await page.innerText("#status"), /^Stopped before sending/);
     assert.deepEqual(result.sent, attempted ? [["/tip 2", 2]] : [], kind);
     assert.equal(result.spent, attempted ? 2 : 0, kind);
     assert.equal(
@@ -268,22 +271,144 @@ async function run(page) {
     ["/tip 2", 2],
     ["/tip 2", 4],
   ]);
-  // A matching delayed balance change allows a normal repeat without approval.
+  // A full attempt history must cancel before the click and clear the draft.
   await load("textarea");
+  await page.evaluate(() => {
+    const now = Date.now();
+    const records = Array.from({ length: 128 }, (_, i) => ["other_room", 2, now - i]);
+    GM_setValue("attempts.v1", records);
+    GM_setValue("sessionSpend.v1", 256);
+  });
+  const fullHistory = await page.evaluate(() => GM_getValue("attempts.v1"));
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await mode("LIVE");
+  await tap();
+  await mode("TEST");
+  assert.equal(
+    await page.innerText("#status"),
+    "Stopped before sending · Wait before trying again",
+  );
+  const blocked = await state();
+  assert.equal(blocked.value, "");
+  assert.deepEqual(blocked.sent, []);
+  assert.equal(blocked.spent, 256);
+  assert.deepEqual(await page.evaluate(() => GM_getValue("attempts.v1")), fullHistory);
+
+  // Fail the second reservation write. Roll back the first write and explain
+  // that this command never reached Send, without suggesting a charge.
+  await load("textarea");
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await mode("LIVE");
+  await page.evaluate(() => {
+    const write = window.GM_setValue;
+    window.GM_setValue = (key, value) => {
+      if (key === "sessionSpend.v1" && value > 0) throw Error("Simulated storage error");
+      write(key, value);
+    };
+  });
+  await tap();
+  await mode("TEST");
+  const failedSave = await state();
+  assert.equal(failedSave.value, "");
+  assert.equal(failedSave.spent, 0);
+  assert.deepEqual(failedSave.sent, []);
+  assert.deepEqual(await page.evaluate(() => GM_getValue("attempts.v1")), []);
+  assert.equal(
+    await page.innerText("#status"),
+    "Stopped before sending · Could not record tip. Session total unchanged.",
+  );
+
+  // The balance is shared. A late debit from another room can match the new
+  // amount even if the earlier record expires while waiting for the update.
+  await load("textarea");
+  await page.evaluate(() => {
+    const now = Date.now();
+    window.advance = (ms) => (Date.now = () => now + ms);
+    window.advance(0);
+    GM_setValue("attempts.v1", [["other_room", 2, now - 59000]]);
+    GM_setValue("sessionSpend.v1", 2);
+  });
   await page.click("#arm");
   await page.click("#confirmLive");
   await mode("LIVE");
   await tap();
   await page.waitForFunction(() => window.clicked.length === 1);
-  await page.evaluate(
-    () =>
-      (document.querySelector('[data-testid="header-token-balance"]').textContent = "498 tokens"),
-  );
-  await page.waitForFunction(() => GM_getValue("attempts.v1").length === 0);
-  await page.waitForTimeout(950);
+  await page.evaluate(() => {
+    window.advance(1500);
+    document.querySelector('[data-testid="header-token-balance"]').textContent = "498 tokens";
+  });
+  await page.waitForTimeout(1000);
   await tap();
-  await page.waitForFunction(() => window.clicked.length === 2);
+  await page
+    .locator("#status")
+    .filter({ hasText: /Unconfirmed 2 tokens.*Tap/ })
+    .waitFor();
+  assert.deepEqual((await state()).sent, [["/tip 2", 4]]);
   assert.equal((await state()).spent, 4);
+
+  // The balance can change synchronously inside Send. If storing that
+  // result fails, the attempted tip still counts, even after re-arming.
+  await load("textarea");
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await mode("LIVE");
+  await page.evaluate(() => {
+    const write = window.GM_setValue;
+    window.GM_setValue = (key, value) => {
+      if (key === "attempts.v1" && !value.length) throw Error("Simulated storage error");
+      write(key, value);
+    };
+    document.querySelector('[data-testid="send-button"]').onclick = () => {
+      document.querySelector('[data-testid="header-token-balance"]').textContent = "498 tokens";
+    };
+  });
+  await tap();
+  await mode("TEST");
+  assert.equal((await state()).spent, 2);
+  assert.equal(await page.evaluate(() => GM_getValue("attempts.v1").length), 1);
+  assert.equal(
+    await page.innerText("#status"),
+    "Check chat and balance · Balance check not saved. Attempt still counted.",
+  );
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await mode("LIVE");
+  await tap();
+  await page
+    .locator("#status")
+    .filter({ hasText: /Unconfirmed 2 tokens.*Tap/ })
+    .waitFor();
+  assert.deepEqual((await state()).sent, [["/tip 2", 2]]);
+  assert.equal((await state()).spent, 2);
+
+  // A matching delayed balance change allows a normal repeat without approval.
+  // At 60s an old record may still be stored, but is no longer pending.
+  for (const expired of [false, true]) {
+    await load("textarea");
+    if (expired)
+      await page.evaluate(() => {
+        const now = Date.now();
+        Date.now = () => now;
+        GM_setValue("attempts.v1", [["other_room", 2, now - 60000]]);
+        GM_setValue("sessionSpend.v1", 2);
+      });
+    await page.click("#arm");
+    await page.click("#confirmLive");
+    await mode("LIVE");
+    await tap();
+    await page.waitForFunction(() => window.clicked.length === 1);
+    await page.evaluate(
+      () =>
+        (document.querySelector('[data-testid="header-token-balance"]').textContent = "498 tokens"),
+    );
+    await page.waitForFunction(() => GM_getValue("attempts.v1").length === 0);
+    await page.waitForTimeout(950);
+    await tap();
+    await page.waitForFunction(() => window.clicked.length === 2);
+    assert.equal((await state()).spent, expired ? 6 : 4);
+  }
   await load("textarea");
   await page.evaluate(async () => {
     const player = document.body.appendChild(document.createElement("video"));
