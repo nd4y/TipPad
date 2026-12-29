@@ -1683,6 +1683,11 @@ async function patternBrowser({ page, key, tap, arm, shot, sent, status }) {
   await page.evaluate(() => {
     window.attempts.at(-1)[2] -= 61000;
   });
+  await page
+    .locator("#status")
+    .filter({ hasText: /Ожидание завершено.*баланс/ })
+    .waitFor();
+  assert.deepEqual(await sent(), [], "an expired hold never starts the blocked sequence");
   await tap(0);
   assert.deepEqual(await sent(), ["2"]);
   await key([5]);

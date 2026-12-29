@@ -359,6 +359,8 @@ In **TEST**, you can practice the controller gesture when a single tip, programm
 
 **If TipPad cannot verify the exact balance decrease, check your balance on the site.** For up to 60 seconds after the attempt, new live runs are blocked across rooms, including Pulse and Quick batch. Repeating a single tip of the same amount in that room requires extra confirmation, even below the threshold. TipPad never retries automatically.
 
+If you press **Start** during a hold, the panel shows the remaining time. The countdown can end early if TipPad sees the expected balance drop. **Wait over** only means the hold has ended. Check your balance and start the sequence manually.
+
 **When two tips overlap**, a balance change alone cannot identify the recipient. For example, you send 2 tokens in one room, switch rooms and send 2 more before the first debit appears. If the balance then drops by 2, TipPad still asks for confirmation before repeating 2 in the second room. Each attempt has its own 60-second window. This also applies when both tips are in the same room.
 
 For a single tip, the warning can clear early if chat clears the command normally, **LIVE** stays on and TipPad sees the exact balance drop within five seconds. This requires no other pending attempt or detected Auto Tip. If TipPad stops with **Check chat and balance**, enabling **LIVE** again does not clear the warning.

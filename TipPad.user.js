@@ -2518,19 +2518,19 @@
     const recent = (r) => Date.now() - r[2] < 60000;
     // The site exposes a shared balance, not a transaction ID. An earlier
     // debit could otherwise be mistaken for the first receipt of a new run.
-    function sequenceHold() {
-      checkSingleBalance();
+    const holdMessage = t(
+      "Unconfirmed tip. Check your balance. Sequences on hold",
+      "Списание не подтверждено. Проверьте баланс. Серии заблокированы",
+    );
+    function holdSeconds() {
       const last = attempts()
         .filter(recent)
         .reduce((max, r) => Math.max(max, r[2]), 0);
-      if (!last) return "";
-      const seconds = Math.max(1, Math.ceil((last + 60000 - Date.now()) / 1000));
-      return (
-        t(
-          "Unconfirmed tip. Check your balance. Sequences on hold for up to ",
-          "Списание не подтверждено. Проверьте баланс. Серии заблокированы ещё до ",
-        ) + durationText(seconds)
-      );
+      return last ? Math.max(1, Math.ceil((last + 60000 - Date.now()) / 1000)) : 0;
+    }
+    function sequenceHold() {
+      checkSingleBalance();
+      return holdSeconds() ? holdMessage : "";
     }
     function repeatWarning(tip, currentAttempt) {
       if (!live || (prefsControl.limit && spent + tip.amount > prefsControl.limit)) return "";
@@ -2755,9 +2755,34 @@
       "Cancelled · enlarge the panel to see the full amount",
       "Отменено · увеличьте область просмотра, чтобы видеть всю сумму",
     );
+    // Keep the changing digits out of the live region's announcements.
+    // Replacing the status detaches the timer and ends its updates.
+    const holdTimer = document.createElement("span");
+    holdTimer.setAttribute("aria-hidden", "true");
+    function refreshHold() {
+      if (!holdTimer.isConnected) return;
+      const seconds = holdSeconds();
+      if (seconds) {
+        const text = " · ≤ " + durationText(seconds);
+        if (holdTimer.textContent !== text) holdTimer.textContent = text;
+        return;
+      }
+      const done = t(
+        "Wait over. Check your balance before starting again.",
+        "Ожидание завершено. Проверьте баланс перед новым запуском.",
+      );
+      $("status").textContent = done;
+      // Do not reopen a dismissed fullscreen notice or extend its lifetime.
+      if (!notice.hidden && $("noticeText").textContent === holdMessage)
+        $("noticeText").textContent = done;
+    }
     function status(message, sec) {
       const text = message + (sec ? " · " + sec + t(" s", " с") : "");
       if ($("status").textContent !== text) $("status").textContent = text;
+      if (text === holdMessage) {
+        holdTimer.textContent = "";
+        $("status").append(holdTimer);
+      }
       if (!main.hidden && (machine?.pending || active?.change?.button != null)) priceVisible(true);
       if (!main.hidden || !document.fullscreenElement) return;
       const heading =
@@ -5973,6 +5998,7 @@
             if (live) {
               checkBudget();
               checkSingleBalance();
+              refreshHold();
             } else if (!arming && $("sessionEditor").hidden) {
               refreshBudget();
               if (

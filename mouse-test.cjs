@@ -253,6 +253,35 @@ async function run(page) {
   );
   assert.equal(await page.evaluate(() => GM_getValue("sessionSpend.v1")), 17);
 
+  // An early Start is not queued. The hold message must clear if the
+  // original debit arrives while the user is still on the Pulse tab.
+  await load({ delay: null });
+  await page.evaluate(() => {
+    const now = Date.now();
+    window.advance = (ms) => (Date.now = () => now + ms);
+    window.advance(0);
+  });
+  await arm();
+  await amount(2).click();
+  await page.waitForFunction(() => window.sends.length === 1);
+  await page.waitForTimeout(900);
+  await pulse();
+  await page.evaluate(() => window.advance(1000));
+  await page.click("#startPulse");
+  const status = page.locator("#status");
+  await status.filter({ hasText: /Sequences on hold.*59 s/ }).waitFor();
+  await page.evaluate(() => window.advance(2000));
+  await status.filter({ hasText: /Sequences on hold.*58 s/ }).waitFor();
+  await page.locator('[data-testid="header-token-balance"]').evaluate((el) => {
+    el.textContent = "498 tokens";
+  });
+  await status.filter({ hasText: /Wait over.*balance/ }).waitFor();
+  await page.waitForTimeout(300);
+  assert.equal((await sends()).length, 1);
+  assert.equal(await page.evaluate(() => GM_getValue("sessionSpend.v1")), 2);
+  assert.deepEqual(await page.evaluate(() => GM_getValue("attempts.v1")), []);
+  assert.equal(await page.inputValue("textarea"), "");
+
   // Simulate a delayed storage update, even though tabs on this origin
   // normally share a lock. Never discard an unexpected record or advance
   // a sequence whose own record disappeared.
