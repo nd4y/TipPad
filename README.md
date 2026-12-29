@@ -4,7 +4,7 @@
 
 TipPad lets you send Chaturbate tips from a floating panel with a mouse or one hand on an Xbox or PlayStation controller. Practice offline, then set a confirmation threshold and four sequences for each room in Violentmonkey.
 
-In **TipPad 1.20.0**, choose **Gamepad** or **Mouse** at the top, then choose a mode below. Open **Toys** to check button mappings without spending. Changing input methods or opening **Toys** returns you to **TEST**. A lock beside an amount means it needs confirmation in **LIVE**.
+In **TipPad 1.20.1**, choose **Gamepad** or **Mouse** at the top, then choose a mode below. Open **Toys** to check button mappings without spending. Changing input methods or opening **Toys** returns you to **TEST**. A lock beside an amount means it needs confirmation in **LIVE**.
 
 ![Sequences and token totals in practice mode](docs/images/series-en.png)
 
@@ -61,6 +61,8 @@ TipPad shows device names, connection checks and disconnects reported by VibeMat
 If the room has no profile, choose **Gamepad** → **Create room profile** to start with a copy of the sample, even in **Mini**. You can also [use the room menu](docs/en/guide.md#toys). Check the recipient, amounts and reaction durations in seconds before saving. Changing an amount resets its duration. Editing just the label preserves it.
 
 **Stable sends tips only through public room chat.** It enters the [Chaturbate command](https://support.chaturbate.com/hc/en-us/articles/360033068272-How-do-I-send-tokens-to-broadcasters) `/tip N`, where `N` is the number of tokens, and clicks the site's chat send button once. It never falls back to the tip form or retries a command. If a charge is unclear, check your balance. For up to 60 seconds, TipPad blocks new live runs and requires [confirmation](docs/en/guide.md#confirm-or-cancel) to repeat a single tip of the same amount in that room, even below the threshold.
+
+If another tip is still unconfirmed when you send a new one, a change in the shared balance can belong to either room. TipPad keeps the repeat warning for the new tip too.
 
 1. Stay in **TEST** to practice without spending. Open public chat, leave the message box empty and select **Check chat**. This check types and sends nothing.
 2. To spend tokens, select **Enable live tips** or use the [one-handed controller gesture](docs/en/guide.md#enable-live-tips-with-one-hand). Check the recipient, confirmation threshold and session limit. Select **Enable** and look for **LIVE**, or select **Cancel** to stay in **TEST**.

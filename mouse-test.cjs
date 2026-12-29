@@ -184,6 +184,43 @@ async function run(page) {
   assert.match(await page.innerText("#status"), /Insufficient tokens/);
   await untouched();
 
+  // Two equal tips in different rooms, only one balance drop. The first
+  // room's delayed debit must not clear the repeat warning in the second.
+  await load({ delay: null });
+  await page.evaluate(() => {
+    const profiles = GM_getValue("roomProfiles.v1");
+    GM_setValue("roomProfiles.v1", [...profiles, ["other_room", profiles[0][1]]]);
+  });
+  await arm();
+  await amount(2).click();
+  await page.waitForFunction(() => window.sends.length === 1);
+  await page.evaluate(() => {
+    history.pushState({}, "", "/other_room/");
+    document.querySelector('[data-testid="roomSubject-roomName"]').textContent = "other_room";
+  });
+  await page.locator("#room").filter({ hasText: "other_room" }).waitFor();
+  await page.waitForFunction(() => !GM_getValue("sessionOwner.v1"));
+  await page.click("#mouseTab");
+  await arm();
+  await amount(2).click();
+  await page.waitForFunction(() => window.sends.length === 2);
+  await page.locator('[data-testid="header-token-balance"]').evaluate((el) => {
+    el.textContent = "498 tokens";
+  });
+  await page.waitForTimeout(1000);
+  await amount(2).click();
+  await page
+    .locator("#liveLimit")
+    .filter({ hasText: /Unconfirmed 2 tokens/ })
+    .waitFor();
+  await page.click("#cancelLive");
+  assert.equal((await sends()).length, 2);
+  assert.equal(await page.evaluate(() => GM_getValue("sessionSpend.v1")), 4);
+  assert.deepEqual(await page.evaluate(() => GM_getValue("attempts.v1").map(([room]) => room)), [
+    "sample_room",
+    "other_room",
+  ]);
+
   // The single tip's delayed debit must not count as a receipt for a new batch.
   await load({ delay: [3000, 10000, 10000] });
   await arm();

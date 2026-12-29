@@ -3,7 +3,7 @@
 // @name:ru      TipPad - Xbox и PlayStation для Chaturbate
 // @name:en      TipPad - Xbox and PlayStation for Chaturbate
 // @namespace    https://github.com/nd4y/TipPad
-// @version      1.20.0
+// @version      1.20.1
 // @updateURL    https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @downloadURL  https://raw.githubusercontent.com/nd4y/TipPad/main/TipPad.user.js
 // @description  Mouse and gamepad tips, adjustable pulses and sequences. Starts in test mode.
@@ -5798,9 +5798,13 @@
       try {
         let record, before;
         await sendChatTip(tip.amount, guard, () => {
-          // Auto Tip can change the balance by the very same amount.
+          // Settle the prior single before taking a new balance snapshot.
+          // A delayed debit from any room (or Auto Tip) could otherwise
+          // look like this tip's receipt. Decide before the click, even
+          // if the older attempt expires while waiting for the balance.
+          checkSingleBalance();
           try {
-            if (!runningAutoTip(name)) before = balance();
+            if (!runningAutoTip(name) && !attempts().some(recent)) before = balance();
           } catch {
             /* A repeat will require confirmation. */
           }

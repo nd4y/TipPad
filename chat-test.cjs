@@ -268,22 +268,60 @@ async function run(page) {
     ["/tip 2", 2],
     ["/tip 2", 4],
   ]);
-  // A matching delayed balance change allows a normal repeat without approval.
+  // The balance is shared. A late debit from another room can match the new
+  // amount even if the earlier record expires while waiting for the update.
   await load("textarea");
+  await page.evaluate(() => {
+    const now = Date.now();
+    window.advance = (ms) => (Date.now = () => now + ms);
+    window.advance(0);
+    GM_setValue("attempts.v1", [["other_room", 2, now - 59000]]);
+    GM_setValue("sessionSpend.v1", 2);
+  });
   await page.click("#arm");
   await page.click("#confirmLive");
   await mode("LIVE");
   await tap();
   await page.waitForFunction(() => window.clicked.length === 1);
-  await page.evaluate(
-    () =>
-      (document.querySelector('[data-testid="header-token-balance"]').textContent = "498 tokens"),
-  );
-  await page.waitForFunction(() => GM_getValue("attempts.v1").length === 0);
-  await page.waitForTimeout(950);
+  await page.evaluate(() => {
+    window.advance(1500);
+    document.querySelector('[data-testid="header-token-balance"]').textContent = "498 tokens";
+  });
+  await page.waitForTimeout(1000);
   await tap();
-  await page.waitForFunction(() => window.clicked.length === 2);
+  await page
+    .locator("#status")
+    .filter({ hasText: /Unconfirmed 2 tokens.*Tap/ })
+    .waitFor();
+  assert.deepEqual((await state()).sent, [["/tip 2", 4]]);
   assert.equal((await state()).spent, 4);
+
+  // A matching delayed balance change allows a normal repeat without approval.
+  // At 60s an old record may still be stored, but is no longer pending.
+  for (const expired of [false, true]) {
+    await load("textarea");
+    if (expired)
+      await page.evaluate(() => {
+        const now = Date.now();
+        Date.now = () => now;
+        GM_setValue("attempts.v1", [["other_room", 2, now - 60000]]);
+        GM_setValue("sessionSpend.v1", 2);
+      });
+    await page.click("#arm");
+    await page.click("#confirmLive");
+    await mode("LIVE");
+    await tap();
+    await page.waitForFunction(() => window.clicked.length === 1);
+    await page.evaluate(
+      () =>
+        (document.querySelector('[data-testid="header-token-balance"]').textContent = "498 tokens"),
+    );
+    await page.waitForFunction(() => GM_getValue("attempts.v1").length === 0);
+    await page.waitForTimeout(950);
+    await tap();
+    await page.waitForFunction(() => window.clicked.length === 2);
+    assert.equal((await state()).spent, expired ? 6 : 4);
+  }
   await load("textarea");
   await page.evaluate(async () => {
     const player = document.body.appendChild(document.createElement("video"));
