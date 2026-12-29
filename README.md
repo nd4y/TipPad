@@ -46,7 +46,8 @@ For a timed run with a fixed count, the room threshold applies to the **whole ru
 1. Save [demo.html](demo.html) and [TipPad.user.js](TipPad.user.js) in the same folder. Open the HTML file in a desktop browser. The demo has no payment controls.
 2. Connect one compatible controller. TipPad ignores Keychron receivers and unsupported devices. Focus the page, press a button and release it. Check the labels in **Auto**. Select **Xbox** or **PlayStation** if needed.
 3. In **TEST**, choose **Gamepad** → **Single tips** and tap ↓, A or × to preview 2 tokens. Try each hand separately.
-4. Click and hold either stick (LS/RS or L3/R3) for 0.8 seconds. Release it and tap ↓, A or ×. The first sequence simulates three tips of 2. Tap LB/RB or L1/R1 to pause or resume. Another button stops the sequence.
+4. To practice [confirmation](docs/en/guide.md#confirm-or-cancel), tap ←, X on Xbox or □ on PlayStation for 20 tokens. This exceeds the demo threshold of 15. Tap LB/RB or L1/R1, release it, then hold the same button for one second. Release it again. The demo spends nothing.
+5. Click and hold either stick (LS/RS or L3/R3) for 0.8 seconds. Release it and tap ↓, A or ×. The first sequence simulates three tips of 2. Tap LB/RB or L1/R1 to pause or resume. Another button stops the sequence.
 
 ## Install and configure
 

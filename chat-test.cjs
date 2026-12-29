@@ -268,6 +268,27 @@ async function run(page) {
     ["/tip 2", 2],
     ["/tip 2", 4],
   ]);
+  // A full attempt history must cancel before the click and clear the draft.
+  await load("textarea");
+  await page.evaluate(() => {
+    const now = Date.now();
+    const records = Array.from({ length: 128 }, (_, i) => ["other_room", 2, now - i]);
+    GM_setValue("attempts.v1", records);
+    GM_setValue("sessionSpend.v1", 256);
+  });
+  const fullHistory = await page.evaluate(() => GM_getValue("attempts.v1"));
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await mode("LIVE");
+  await tap();
+  await mode("TEST");
+  assert.match(await page.innerText("#status"), /Wait before trying again/);
+  const blocked = await state();
+  assert.equal(blocked.value, "");
+  assert.deepEqual(blocked.sent, []);
+  assert.equal(blocked.spent, 256);
+  assert.deepEqual(await page.evaluate(() => GM_getValue("attempts.v1")), fullHistory);
+
   // The balance is shared. A late debit from another room can match the new
   // amount even if the earlier record expires while waiting for the update.
   await load("textarea");

@@ -346,6 +346,8 @@ Try both sides in **TEST** first. [Enable live tips](#check-chat-and-enable-live
 
 A lock beside an amount means confirmation is required in **LIVE**. The room threshold applies to a single tip or the full cost of a programmed sequence or **Fixed count** run. Amounts at or below it normally go through on a click or button release. **Quick batch** and **∞ Continuous** always require separate confirmation. [Switching reactions in ∞](#switch-reactions-during-a-run) has its own confirmation gesture. The session limit always applies.
 
+In **TEST**, you can practice the controller gesture when a single tip, programmed sequence or **Fixed count** run exceeds the room threshold. For example, with a threshold of 15, five tips of 15 prompt you to confirm a total of 75. Mouse previews start without the payment dialog. Neither input sends a chat command or increases the session total in **TEST**.
+
 **If TipPad cannot verify the exact balance decrease, check your balance on the site.** For up to 60 seconds after the attempt, new live runs are blocked across rooms, including Pulse and Quick batch. Repeating a single tip of the same amount in that room requires extra confirmation, even below the threshold. TipPad never retries automatically.
 
 **When two tips overlap**, a balance change alone cannot identify the recipient. For example, you send 2 tokens in one room, switch rooms and send 2 more before the first debit appears. If the balance then drops by 2, TipPad still asks for confirmation before repeating 2 in the second room. Each attempt has its own 60-second window. This also applies when both tips are in the same room. With only one pending tip and no other detected sender, a matching debit within five seconds can clear the warning early.
