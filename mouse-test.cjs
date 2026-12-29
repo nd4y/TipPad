@@ -221,6 +221,83 @@ async function run(page) {
     "other_room",
   ]);
 
+  // The first debit appears while preparing a different single tip. Settle
+  // it before sampling the second balance. Each attempt still counts once.
+  await load({ delay: null });
+  await arm();
+  await amount(2).click();
+  await page.waitForFunction(() => window.sends.length === 1);
+  await page.waitForTimeout(900);
+  await page.evaluate(() => {
+    document.querySelector("textarea").addEventListener(
+      "input",
+      () => {
+        document.querySelector('[data-testid="header-token-balance"]').textContent = "498 tokens";
+      },
+      { once: true },
+    );
+  });
+  await amount(15).click();
+  await page.waitForFunction(() => window.sends.length === 2);
+  assert.deepEqual(await page.evaluate(() => GM_getValue("attempts.v1").map((r) => r[1])), [15]);
+  await page
+    .locator('[data-testid="header-token-balance"]')
+    .evaluate((e) => (e.textContent = "483 tokens"));
+  await page.waitForFunction(() => GM_getValue("attempts.v1").length === 0);
+  assert.deepEqual(
+    (await sends()).map((s) => [s.amount, s.reserved]),
+    [
+      [2, 2],
+      [15, 17],
+    ],
+  );
+  assert.equal(await page.evaluate(() => GM_getValue("sessionSpend.v1")), 17);
+
+  // Simulate a delayed storage update, even though tabs on this origin
+  // normally share a lock. Never discard an unexpected record or advance
+  // a sequence whose own record disappeared.
+  for (const change of ["repeat", "overlap", "missing", "next step"]) {
+    const series = change === "missing" || change === "next step";
+    await load({ delay: null });
+    if (series) await pulse();
+    await arm();
+    await page.evaluate((change) => {
+      const field = document.querySelector("textarea");
+      const button = document.querySelector('[data-testid="send-button"]');
+      field.addEventListener("input", () => {
+        if (!field.value) return;
+        if (change === "repeat" || (change === "next step" && window.sends.length))
+          GM_setValue("attempts.v1", [["sample_room", 2, Date.now()]]);
+      });
+      button.addEventListener("click", () => {
+        const [own] = GM_getValue("attempts.v1");
+        if (change === "missing") GM_setValue("attempts.v1", []);
+        if (change === "overlap") GM_setValue("attempts.v1", [["other_room", 2, own[2]], own]);
+        document.querySelector('[data-testid="header-token-balance"]').textContent = "498 tokens";
+      });
+    }, change);
+    if (series) await page.click("#startPulse");
+    else await amount(2).click();
+    await page.locator("#mode").filter({ hasText: "TEST" }).waitFor();
+    assert.match(await page.innerText("#status"), /Tip history changed/, change);
+    assert.equal((await sends()).length, change === "repeat" ? 0 : 1, change);
+    assert.equal(
+      await page.evaluate(() => GM_getValue("sessionSpend.v1", 0)),
+      change === "repeat" ? 0 : 2,
+      change,
+    );
+    assert.deepEqual(
+      await page.evaluate(() => GM_getValue("attempts.v1").map(([room]) => room)),
+      change === "missing"
+        ? []
+        : change === "overlap"
+          ? ["other_room", "sample_room"]
+          : ["sample_room"],
+      change,
+    );
+    assert.equal(await page.inputValue("textarea"), "", change);
+  }
+
   // The single tip's delayed debit must not count as a receipt for a new batch.
   await load({ delay: [3000, 10000, 10000] });
   await arm();

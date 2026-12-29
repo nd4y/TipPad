@@ -270,6 +270,8 @@ If a single tip stops, read the message before you try again.
 - **Stopped before sending** means TipPad did not click Send. Fix the issue shown, then check the chat before enabling live tips again.
 - **Check chat and balance** means a tip may already have gone through. Verify the result on the site first. Any attempt that reached Send still counts toward your session total.
 
+If TipPad cannot save the balance check, the attempt still counts. Check the site before repeating the tip. If a write fails and TipPad cannot restore its records, compare **Session** with the site balance before continuing. A YAML backup contains neither the session total nor recent attempts.
+
 ### Enable live tips with one hand
 
 Select **Gamepad** in **TEST** with all buttons released. If the panel is collapsed to **+**, expand it first by pressing **+** or double-clicking either stick. A panel hidden by fullscreen can stay hidden. You must be able to see the confirmation dialog.
@@ -310,6 +312,8 @@ Only one room tab can send at a time. Switching tabs turns off live sending. Che
 Keep all rooms on the same host in one browser profile. TipPad uses Web Locks for tabs on the same origin (scheme, host and port). Without Web Locks, live sending is blocked and **TEST** remains available.
 
 Across subdomains, TipPad also checks which tab owns live sending in the script's shared storage. Updates may arrive late, so avoid starting live sending simultaneously on different subdomains. Other installations, browsers and devices have independent totals and locks.
+
+If you see **Tip history changed**, TipPad has switched to **TEST**. It found an unexpected record before sending or could no longer match the balance change to a single saved attempt. Check your recent tips on the site and the **Session** total before enabling live tips again. Missing records cannot be recovered from YAML.
 
 ## Transfer settings
 

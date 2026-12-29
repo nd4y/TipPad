@@ -317,7 +317,7 @@ async function run(page) {
   assert.deepEqual(await page.evaluate(() => GM_getValue("attempts.v1")), []);
   assert.equal(
     await page.innerText("#status"),
-    "Stopped before sending · Could not save changes. Previous settings restored.",
+    "Stopped before sending · Could not record tip. Session total unchanged.",
   );
 
   // The balance is shared. A late debit from another room can match the new
@@ -347,6 +347,41 @@ async function run(page) {
     .waitFor();
   assert.deepEqual((await state()).sent, [["/tip 2", 4]]);
   assert.equal((await state()).spent, 4);
+
+  // The balance can change synchronously inside Send. If storing that
+  // result fails, the attempted tip still counts, even after re-arming.
+  await load("textarea");
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await mode("LIVE");
+  await page.evaluate(() => {
+    const write = window.GM_setValue;
+    window.GM_setValue = (key, value) => {
+      if (key === "attempts.v1" && !value.length) throw Error("Simulated storage error");
+      write(key, value);
+    };
+    document.querySelector('[data-testid="send-button"]').onclick = () => {
+      document.querySelector('[data-testid="header-token-balance"]').textContent = "498 tokens";
+    };
+  });
+  await tap();
+  await mode("TEST");
+  assert.equal((await state()).spent, 2);
+  assert.equal(await page.evaluate(() => GM_getValue("attempts.v1").length), 1);
+  assert.equal(
+    await page.innerText("#status"),
+    "Check chat and balance · Balance check not saved. Attempt still counted.",
+  );
+  await page.click("#arm");
+  await page.click("#confirmLive");
+  await mode("LIVE");
+  await tap();
+  await page
+    .locator("#status")
+    .filter({ hasText: /Unconfirmed 2 tokens.*Tap/ })
+    .waitFor();
+  assert.deepEqual((await state()).sent, [["/tip 2", 2]]);
+  assert.equal((await state()).spent, 2);
 
   // A matching delayed balance change allows a normal repeat without approval.
   // At 60s an old record may still be stored, but is no longer pending.
